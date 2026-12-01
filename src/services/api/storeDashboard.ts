@@ -1,6 +1,6 @@
 import type { RevenueChartResponse, StoreDashboardResponse } from '../../types/dashboard';
 
-const API_ORIGIN = 'https://nodes-mxxd.onrender.com';
+const API_ORIGIN = import.meta.env.VITE_API_BASE_URL;
 
 type Params = Record<string, string | number | undefined>;
 
