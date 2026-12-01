@@ -1,6 +1,6 @@
 import type { RevenueChartResponse, StoreDashboardResponse } from '../../types/dashboard';
 
-const API_ORIGIN = 'https://stagingapi.yungmindsinnovative.com.ng';
+const API_ORIGIN = import.meta.env.VITE_API_BASE_URL;
 
 type Params = Record<string, string | number | undefined>;
 
