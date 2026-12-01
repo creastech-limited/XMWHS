@@ -151,11 +151,11 @@ const DidAgentDashboard = () => {
 
             {!loading && !error && data && (
                 <>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         <StatCard label="Total calls" value={data.totals.calls.toLocaleString()} />
-                        <StatCard label="Billed minutes" value={data.totals.billedMinutes.toLocaleString()} />
-                        <StatCard label="Billed duration" value={formatDuration(data.totals.billedSeconds)} />
-                        <StatCard label="Rate / min" value={formatRate(data.totals.clientPerMinute)} />
+                        {/* <StatCard label="Billed minutes" value={data.totals.billedMinutes.toLocaleString()} />
+                        <StatCard label="Billed duration" value={formatDuration(data.totals.billedSeconds)} /> */}
+                        <StatCard label="Rate / min" value={formatRate(data.rate.ratePerMinute)} />
                         <StatCard label="Total charge" value={formatMoney(data.totals.clientCharge)} />
                     </div>
 
@@ -186,7 +186,7 @@ const DidAgentDashboard = () => {
                         </table>
                     </Card>
 
-                    <SectionTitle>Usage by DID</SectionTitle>
+                    {/* <SectionTitle>Usage by DID</SectionTitle>
                     <Card>
                         <table className="w-full min-w-[640px] border-collapse text-sm">
                             <thead>
@@ -213,7 +213,7 @@ const DidAgentDashboard = () => {
                                 ))}
                             </tbody>
                         </table>
-                    </Card>
+                    </Card> */}
 
                     <SectionTitle>Recent calls</SectionTitle>
                     <div className="mb-20">
@@ -226,8 +226,8 @@ const DidAgentDashboard = () => {
                                         <Th>Caller</Th>
                                         <Th>Destination</Th>
                                         <Th>DID</Th>
-                                        <Th>Duration</Th>
-                                        <Th>Billed</Th>
+                                        {/* <Th>Duration</Th>
+                                        <Th>Billed</Th> */}
                                         <Th right>Charge</Th>
                                     </tr>
                                 </thead>
@@ -245,12 +245,12 @@ const DidAgentDashboard = () => {
                                                 {c.destName && <div className="text-xs text-slate-400">{c.destName}</div>}
                                             </td>
                                             <td className="px-6 py-4 tabular-nums text-[#0f1535]">{c.didNumber?.number ?? "—"}</td>
-                                            <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">
+                                            {/* <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">
                                                 {formatSeconds(c.callActualDuration)}
                                             </td>
                                             <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">
                                                 {formatSeconds(c.callBilledDuration)}
-                                            </td>
+                                            </td> */}
                                             <td className="whitespace-nowrap px-6 py-4 text-right font-semibold text-[#0f1535]">
                                                 {formatMoney(c.creastechCharge)}
                                             </td>

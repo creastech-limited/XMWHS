@@ -77,6 +77,7 @@ import StoreReportPage from './pages/Store/StoreReportPage.js';
 import InvoicePaymentCallback from './pages/Public Pages/InvoicePaymentCallback.js';
 import DidAgentTransactionPage from './pages/DidAgent/DidAgentTransactionPage.js';
 import { DIDStoreRoute } from './components/shared/DIDStoreRoute.js';
+import AggregatorsPage from './pages/Admin/Aggregates.js';
 
 
 function App() {
@@ -146,7 +147,7 @@ function App() {
             <Route element={<StoreLayout />}>
               <Route path="/store" element={<StoreDashboard />} />
               <Route path="/agents" element={<ManageAgentsPage />} />
-             <Route path="/add-did-number" element={<DIDStoreRoute><StoreDidNumberPage /></DIDStoreRoute>} />
+              <Route path="/add-did-number" element={<DIDStoreRoute><StoreDidNumberPage /></DIDStoreRoute>} />
               <Route path="/stransactions" element={<STransactionHistoryPage />} />
               <Route path="/store/reports" element={<DIDStoreRoute><StoreReportPage /></DIDStoreRoute>} />
               <Route path="/Swithdrawal" element={<SWithdrawalPage />} />
@@ -184,6 +185,7 @@ function App() {
             <Route path="/admin/stores" element={<AllUsers />} />
             <Route path="/admin/parents" element={<AllUsers />} />
             <Route path="/admin/agents" element={<AllUsers />} />
+            <Route path="/admin/aggregates" element={<AggregatorsPage />} />
             <Route path="/admin/transactions" element={<AdminTransactions />} />
 
             {/* Compatibility aliases for legacy admin menu paths */}
