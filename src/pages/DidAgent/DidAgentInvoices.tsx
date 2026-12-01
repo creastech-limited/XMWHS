@@ -3,17 +3,18 @@ import { MoreHorizontal, X } from "lucide-react";
 import {
   getMyDidInvoices,
   getMyDidInvoiceById,
-  startDidInvoicePayment
+  startDidInvoicePayment,
+  getMyDidDashboard,
 } from "../../services/api/userService";
 import { usePayInvoice } from "../../hooks/usePayInvoice";
 import type { DidMeInvoice, DidMeInvoiceDetail } from "../../types/agent";
-import { formatDate, formatDuration, formatMoney } from "../../utils/format";
+import { formatDate, formatDuration, formatMoney, formatRate } from "../../utils/format";
+import { presetRange } from "../../utils/dateRange";
 
 const COLUMNS = [
   "Invoice #",
   "Period",
   "Calls",
-  "Duration",
   "Amount",
   "Status",
   "Invoice date",
@@ -62,6 +63,7 @@ const InvoiceModal = ({
   const [invoice, setInvoice] = useState<DidMeInvoiceDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [rate, setRate] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,8 +71,19 @@ const InvoiceModal = ({
       try {
         setLoading(true);
         setError(null);
-        const res = await getMyDidInvoiceById(invoiceId);
-        if (!cancelled) setInvoice(res);
+
+        const today = presetRange("today");
+
+        const [res, dash] = await Promise.all([
+          getMyDidInvoiceById(invoiceId),
+          // If this fails, the invoice still loads and the rate shows "—".
+          getMyDidDashboard({ from: today.from, to: today.to }).catch(() => null),
+        ]);
+
+        if (!cancelled) {
+          setInvoice(res);
+          setRate(dash?.rate?.ratePerMinute ?? null);
+        }
       } catch (err: any) {
         if (!cancelled) setError(err?.response?.data?.message || "Failed to load invoice");
       } finally {
@@ -133,20 +146,20 @@ const InvoiceModal = ({
               <Field label="Invoice date" value={formatDate(invoice.invoiceDate)} />
               <Field label="Paid at" value={formatDate(invoice.paidAt)} />
               <Field label="Total calls" value={invoice.callCount} />
-              <Field label="Billed duration" value={formatDuration(invoice.billedSeconds)} />
+              {/* <Field label="Billed duration" value={formatDuration(invoice.billedSeconds)} /> */}
               <Field label="Total amount" value={formatMoney(invoice.totalAmount)} />
             </div>
 
             <h4 className="mb-2 text-sm font-semibold text-[#0f1535]">Breakdown by DID</h4>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-sm">
+              <table className="w-full min-w-[520px] table-fixed border-collapse text-sm">
                 <thead>
                   <tr className="border-y border-slate-100 bg-slate-50/60 text-left text-sm font-semibold text-slate-500">
-                    <th className="whitespace-nowrap px-4 py-3">Number</th>
-                    <th className="whitespace-nowrap px-4 py-3">Calls</th>
-                    <th className="whitespace-nowrap px-4 py-3">Billed min</th>
-                    <th className="whitespace-nowrap px-4 py-3">Rate/min</th>
-                    <th className="whitespace-nowrap px-4 py-3 text-right">Amount</th>
+                    <th className="w-1/4 whitespace-nowrap px-4 py-3">Number</th>
+                    <th className="w-1/4 whitespace-nowrap px-4 py-3">Calls</th>
+                    {/* <th className="whitespace-nowrap px-4 py-3">Billed min</th> */}
+                    <th className="w-1/4 whitespace-nowrap px-4 py-3">Rate/min</th>
+                    <th className="w-1/4 whitespace-nowrap px-4 py-3 text-right">Amount</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -154,15 +167,35 @@ const InvoiceModal = ({
                     <tr key={d.didNumberId} className="transition-colors hover:bg-slate-50/60">
                       <td className="px-4 py-3 font-semibold tabular-nums text-[#0f1535]">{d.number}</td>
                       <td className="px-4 py-3 text-[#0f1535]">{d.calls}</td>
-                      <td className="px-4 py-3 text-[#0f1535]">{d.billedMinutes}</td>
-                      <td className="px-4 py-3 text-[#0f1535]">{formatMoney(d.clientPerMinute)}</td>
+                      {/* <td className="px-4 py-3 text-[#0f1535]">{d.billedMinutes}</td> */}
+                      <td className="px-4 py-3 text-[#0f1535]">{rate == null ? "—" : formatRate(rate)}</td>
                       <td className="px-4 py-3 text-right text-[#0f1535]">{formatMoney(d.clientCharge)}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
+                  {invoice.subtotal != null && (
+                    <tr className="border-t border-slate-100">
+                      <td colSpan={3} className="px-4 py-3 font-medium text-slate-500">
+                        Subtotal
+                      </td>
+                      <td className="px-4 py-3 text-right text-[#0f1535]">
+                        {formatMoney(invoice.subtotal)}
+                      </td>
+                    </tr>
+                  )}
+                  {invoice.vatAmount != null && (
+                    <tr>
+                      <td colSpan={3} className="px-4 py-3 font-medium text-slate-500">
+                        VAT ({invoice.vatRate}%)
+                      </td>
+                      <td className="px-4 py-3 text-right text-[#0f1535]">
+                        {formatMoney(invoice.vatAmount)}
+                      </td>
+                    </tr>
+                  )}
                   <tr className="border-t border-slate-100">
-                    <td colSpan={4} className="px-4 py-3 font-bold text-[#0f1535]">
+                    <td colSpan={3} className="px-4 py-3 font-bold text-[#0f1535]">
                       Total
                     </td>
                     <td className="px-4 py-3 text-right font-bold text-[#0f1535]">
@@ -213,7 +246,6 @@ const DidAgentInvoices = () => {
     load();
   }, [load]);
 
-  // close the action menu on outside click / scroll / resize
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -304,9 +336,9 @@ const DidAgentInvoices = () => {
                       {formatDate(inv.periodStart)} – {formatDate(inv.periodEnd)}
                     </td>
                     <td className="px-6 py-4 text-[#0f1535]">{inv.callCount}</td>
-                    <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">
+                    {/* <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">
                       {formatDuration(inv.billedSeconds)}
-                    </td>
+                    </td> */}
                     <td className="whitespace-nowrap px-6 py-4 font-semibold text-[#0f1535]">
                       {formatMoney(inv.totalAmount)}
                     </td>

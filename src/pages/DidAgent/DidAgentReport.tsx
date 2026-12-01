@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getMyDidReport } from "../../services/api/userService";
+import { getMyDidReport, getMyDidDashboard } from "../../services/api/userService";
 import type { DidMeReport } from "../../types/agent";
 import { formatDate, formatDuration, formatMoney, formatRate } from "../../utils/format";
 import DateRangeFilter from "../../components/Agent/DateRangeFilter";
@@ -9,6 +9,9 @@ const ghostBtn =
   "rounded-lg px-4 py-2 text-sm font-semibold text-[#0f1535] transition-colors hover:bg-slate-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100 disabled:opacity-50";
 
 const money = (n: number | null | undefined) => (n == null ? "—" : formatMoney(n));
+
+// Never fall back to clientPerMinute, so the internal rate can't leak through.
+const showRate = (r: number | null | undefined) => (r == null ? "—" : formatRate(r));
 
 const StatCard = ({ label, value }: { label: string; value: React.ReactNode }) => (
   <div className="rounded-2xl border border-slate-100 bg-white p-5">
@@ -34,7 +37,7 @@ const csvCell = (v: unknown) => {
 
 const csvRow = (cells: unknown[]) => cells.map(csvCell).join(",");
 
-const buildCsv = (report: DidMeReport) => {
+const buildCsv = (report: DidMeReport, rate: number | null) => {
   const lines: string[] = [];
 
   lines.push(csvRow(["DID report"]));
@@ -46,7 +49,7 @@ const buildCsv = (report: DidMeReport) => {
   lines.push(csvRow(["Total calls", report.totals.calls]));
   lines.push(csvRow(["Billed minutes", report.totals.billedMinutes]));
   lines.push(csvRow(["Billed duration", formatDuration(report.totals.billedSeconds)]));
-  lines.push(csvRow(["Rate / min", formatRate(report.totals.clientPerMinute)]));
+  lines.push(csvRow(["Rate / min", showRate(rate)]));
   lines.push(csvRow(["Total charge", formatMoney(report.totals.clientCharge)]));
   lines.push("");
 
@@ -61,7 +64,7 @@ const buildCsv = (report: DidMeReport) => {
           d.number ?? "—",
           d.calls ?? 0,
           d.billedMinutes ?? 0,
-          formatRate(d.clientPerMinute),
+          showRate(rate),
           money(d.clientCharge),
         ])
       );
@@ -72,7 +75,7 @@ const buildCsv = (report: DidMeReport) => {
   lines.push(csvRow(["Calls by duration"]));
   lines.push(csvRow(["Duration band", "Calls", "Avg / min"]));
   report.callBands.forEach((b) => {
-    lines.push(csvRow([b.band, b.calls, formatRate(b.avgPerMin)]));
+    lines.push(csvRow([b.band, b.calls, showRate(rate)]));
   });
 
   return lines.join("\r\n");
@@ -97,6 +100,7 @@ const safeName = (v: unknown) => String(v ?? "").replace(/[^\w.-]+/g, "-");
 
 const DidAgentReport = () => {
   const [report, setReport] = useState<DidMeReport | null>(null);
+  const [rate, setRate] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,7 +113,18 @@ const DidAgentReport = () => {
     try {
       setLoading(true);
       setError(null);
-      setReport(await getMyDidReport({ from: dates.range.from, to: dates.range.to }));
+
+      const today = presetRange("today");
+
+      const [rep, dash] = await Promise.all([
+        getMyDidReport({ from: dates.range.from, to: dates.range.to }),
+        // The rate is the same every time. If this call fails, the report
+        // should still load and the rate just shows "—".
+        getMyDidDashboard({ from: today.from, to: today.to }).catch(() => null),
+      ]);
+
+      setReport(rep);
+      setRate(dash?.rate?.ratePerMinute ?? null);
     } catch (err: any) {
       setError(err?.response?.data?.message || "Something went wrong");
     } finally {
@@ -117,6 +132,7 @@ const DidAgentReport = () => {
     }
   }, [dates]);
 
+  // This is what triggers the fetch on mount and whenever the date range changes.
   useEffect(() => {
     load();
   }, [load]);
@@ -125,7 +141,7 @@ const DidAgentReport = () => {
   const handleExport = () => {
     if (!report) return;
     const filename = `did-report_${safeName(dates.range.from)}_to_${safeName(dates.range.to)}.csv`;
-    downloadCsv(buildCsv(report), filename);
+    downloadCsv(buildCsv(report, rate), filename);
   };
 
   const canExport = !loading && !error && !!report;
@@ -195,11 +211,11 @@ const DidAgentReport = () => {
 
       {!loading && !error && report && (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <StatCard label="Total calls" value={report.totals.calls} />
-            <StatCard label="Billed minutes" value={report.totals.billedMinutes} />
-            <StatCard label="Billed duration" value={formatDuration(report.totals.billedSeconds)} />
-            <StatCard label="Rate / min" value={formatRate(report.totals.clientPerMinute)} />
+            {/* <StatCard label="Billed minutes" value={report.totals.billedMinutes} />
+            <StatCard label="Billed duration" value={formatDuration(report.totals.billedSeconds)} /> */}
+            <StatCard label="Rate / min" value={showRate(rate)} />
             <StatCard label="Total charge" value={formatMoney(report.totals.clientCharge)} />
           </div>
 
@@ -211,7 +227,7 @@ const DidAgentReport = () => {
                   <tr className={headRow}>
                     <Th>Number</Th>
                     <Th>Calls</Th>
-                    <Th>Billed min</Th>
+                    {/* <Th>Billed min</Th> */}
                     <Th>Rate / min</Th>
                     <Th right>Charge</Th>
                   </tr>
@@ -219,7 +235,7 @@ const DidAgentReport = () => {
                 <tbody className="divide-y divide-slate-100">
                   {report.byDid.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-6 py-12 text-center text-slate-500">
+                      <td colSpan={4} className="px-6 py-12 text-center text-slate-500">
                         No calls in this period.
                       </td>
                     </tr>
@@ -228,8 +244,8 @@ const DidAgentReport = () => {
                     <tr key={d.number ?? i} className="transition-colors hover:bg-slate-50/60">
                       <td className="px-6 py-4 font-semibold tabular-nums text-[#0f1535]">{d.number ?? "—"}</td>
                       <td className="px-6 py-4 text-[#0f1535]">{d.calls ?? 0}</td>
-                      <td className="px-6 py-4 text-[#0f1535]">{d.billedMinutes ?? 0}</td>
-                      <td className="px-6 py-4 text-[#0f1535]">{formatRate(d.clientPerMinute)}</td>
+                      {/* <td className="px-6 py-4 text-[#0f1535]">{d.billedMinutes ?? 0}</td> */}
+                      <td className="px-6 py-4 text-[#0f1535]">{showRate(rate)}</td>
                       <td className="px-6 py-4 text-right font-semibold text-[#0f1535]">{money(d.clientCharge)}</td>
                     </tr>
                   ))}
@@ -239,7 +255,7 @@ const DidAgentReport = () => {
           </div>
 
           <h3 className="mb-3 mt-8 text-sm font-semibold text-[#0f1535]">Calls by duration</h3>
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white mb-20">
+          <div className="mb-20 overflow-hidden rounded-2xl border border-slate-100 bg-white">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] border-collapse text-sm">
                 <thead>
@@ -254,7 +270,7 @@ const DidAgentReport = () => {
                     <tr key={b.band} className="transition-colors hover:bg-slate-50/60">
                       <td className="px-6 py-4 font-semibold text-[#0f1535]">{b.band}</td>
                       <td className="px-6 py-4 text-[#0f1535]">{b.calls}</td>
-                      <td className="px-6 py-4 text-[#0f1535]">{formatRate(b.avgPerMin)}</td>
+                      <td className="px-6 py-4 text-[#0f1535]">{showRate(rate)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -271,6 +271,9 @@ export interface DidMeInvoice {
   paidAt: string | null;
   invoiceDate: string;
   createdAt: string;
+  subtotal?: number;
+vatAmount?: number;
+vatRate?: number;
 }
 
 export interface DidMeInvoiceByDid {
@@ -333,6 +336,10 @@ export interface DidMeRecentCall {
 
 export interface DidMeDashboard {
   period: { from: string; to: string };
+  rate: {
+    ratePerMinute: number;
+    type: string;
+  };
   totals: {
     calls: number;
     actualSeconds: number;

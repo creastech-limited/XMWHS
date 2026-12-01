@@ -6,7 +6,7 @@ import { formatDate, formatDateTime, formatMoney, formatSeconds } from "../../ut
 import DateRangeFilter from "../../components/Agent/DateRangeFilter";
 import { presetRange, type DateRange, type PresetKey } from "../../utils/dateRange";
 
-const COLUMNS = ["Date", "Direction", "Caller", "Called", "DID", "Duration", "Billed", "Charge"];
+const COLUMNS = ["Date", "Direction", "Caller", "Called", "DID", "Charge"];
 const LIMIT = 50;
 
 const ghostBtn =
@@ -41,7 +41,6 @@ const DirectionPill = ({ direction }: { direction: string }) => {
 };
 
 const DidAgentCalls = () => {
-  // dates: default is today
   const [dates, setDates] = useState<{ preset: PresetKey; range: DateRange }>({
     preset: "today",
     range: presetRange("today"),
@@ -230,8 +229,8 @@ const DidAgentCalls = () => {
                     <td className="px-6 py-4 font-semibold tabular-nums text-[#0f1535]">{c.caller}</td>
                     <td className="px-6 py-4 font-semibold tabular-nums text-[#0f1535]">{c.called}</td>
                     <td className="px-6 py-4 tabular-nums text-[#0f1535]">{c.did}</td>
-                    <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">{formatSeconds(c.durationSeconds)}</td>
-                    <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">{formatSeconds(c.billedSeconds)}</td>
+                    {/* <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">{formatSeconds(c.durationSeconds)}</td>
+                    <td className="whitespace-nowrap px-6 py-4 text-[#0f1535]">{formatSeconds(c.billedSeconds)}</td> */}
                     <td className="whitespace-nowrap px-6 py-4 text-right font-semibold text-[#0f1535]">
                       {c.charge == null ? "—" : formatMoney(c.charge)}
                     </td>
