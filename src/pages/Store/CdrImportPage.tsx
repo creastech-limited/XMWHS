@@ -146,7 +146,7 @@ export default function CdrImportPage() {
 
         <div className="mt-4">
           <button className={btnPrimary} disabled={!file || busy} onClick={startImport}>
-            {loading ? 'Importing…' : previewing ? 'Checking file…' : 'Import'}
+            {loading ? 'Importing…' : previewing ? 'Checking file…' : 'Preview'}
           </button>
         </div>
 
