@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PhoneIncoming, PhoneOutgoing } from "lucide-react";
 import { getMyDidCalls, getMyDidNumbers } from "../../services/api/userService";
 import type { DidMeCall, DidMeNumber, Pagination } from "../../types/agent";
-import { formatDate, formatDateTime, formatMoney, formatSeconds } from "../../utils/format";
+import { formatDate, formatDateTime, formatMoney } from "../../utils/format";
 import DateRangeFilter from "../../components/Agent/DateRangeFilter";
 import { presetRange, type DateRange, type PresetKey } from "../../utils/dateRange";
 
