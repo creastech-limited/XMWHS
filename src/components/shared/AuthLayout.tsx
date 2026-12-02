@@ -1,5 +1,4 @@
 import React from 'react';
-import { Link as RouterLink } from 'react-router-dom';
 
 interface AuthLayoutProps {
   children: React.ReactNode;
@@ -16,9 +15,6 @@ export const AuthLayout: React.FC<AuthLayoutProps> = ({
   children,
   title,
   subtitle,
-  linkText,
-  linkTo,
-  linkLabel,
   logo,
   bgImage
 }) => {

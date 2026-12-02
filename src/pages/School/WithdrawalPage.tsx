@@ -11,9 +11,6 @@ import {
   ChevronDown,
   Info,
 } from 'lucide-react';
-import { Header } from '../../components/Header';
-import { Sidebar as Asidebar } from '../../components/Sidebar';
-import Footer from '../../components/Footer';
 import { getBanks } from '../../services';
 import type { Bank, WithdrawalValidation } from '../../types';
 

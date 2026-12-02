@@ -3,8 +3,6 @@ import { useStoreDashboard } from '../../hooks/useStoreDashboard';
 import {
   StoreStatCards,
   StoreTransactionTable,
-  StoreNotifications,
-  StorePerformanceTab,
 } from '../../components/store';
 import NeedsAttention from '../../components/store/NeedsAttention';
 import DashboardGreeting from '../../components/store/DashboardGreeting';
@@ -18,12 +16,8 @@ const StoreDashboard: React.FC = () => {
 
   const {
     dashboardData,
-    activeTab,
     loading,
     error,
-    setActiveTab,
-    refreshNotifications,
-    markNotificationAsRead,
     fetchDashboardData,
   } = useStoreDashboard();
 

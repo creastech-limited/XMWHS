@@ -1,8 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import type { JSX } from 'react';
-import { Header } from '../../components/Header';
-import { Sidebar as Asidebar } from '../../components/Sidebar';
-import Footer from '../../components/Footer';
 import { useAuth } from '../../context/AuthContext';
 import {
   AlertCircle,

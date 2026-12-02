@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Menu, Bell, User, LogOut, Settings } from 'lucide-react';
+import { Menu, Bell, LogOut, Settings } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getUserDetails } from '../services';
 import { ConfirmLogoutModal } from './shared/ConfirmLogoutModal';

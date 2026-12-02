@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Header } from '../../components/Header';
-import { Sidebar } from '../../components/Sidebar';
-import Footer from '../../components/Footer';
 import {
   ShieldCheck,
   UserPlus,
@@ -15,12 +12,10 @@ import {
   XCircle,
   Info,
   Search,
-  ArrowLeft,
 } from 'lucide-react';
 import { getSchoolSecurity, getUserDetails } from '../../services';
 import type { SchoolProfile } from '../../types/student';
 import type { SecurityUser, SnackbarState, User, UserResponse } from '../../types/user';
-import { Link } from 'react-router-dom';
 
 const SecurityPage: React.FC = () => {
   const navigate = useNavigate();

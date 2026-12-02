@@ -1,8 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardList, Clock3, Download, MapPin, Search, Smartphone, UserCheck } from 'lucide-react';
-import { Header } from '../../components/Header';
-import { Sidebar } from '../../components/Sidebar';
-import Footer from '../../components/Footer';
 import { getStudentAttendance, getStudentsBySchoolId, getUserDetails, extractStudentName, extractStudentEmail } from '../../services';
 import type { Student, StudentsResponse } from '../../types/student';
 import type { AttendanceRecord, User, UserResponse } from '../../types/user';

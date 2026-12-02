@@ -218,9 +218,9 @@ const SchoolFeesModule: React.FC = () => {
     };
 
     if (editMode && selectedBill) {
-      await updateFeeBill(selectedBill._id, formData);
+      await updateFeeBill(selectedBill._id, finalData);
     } else {
-      await raiseFee(formData);
+      await raiseFee(finalData);
     }
   };
 
