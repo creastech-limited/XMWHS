@@ -8,7 +8,7 @@ import {
 } from "../../services/api/userService";
 import { usePayInvoice } from "../../hooks/usePayInvoice";
 import type { DidMeInvoice, DidMeInvoiceDetail } from "../../types/agent";
-import { formatDate, formatDuration, formatMoney, formatRate } from "../../utils/format";
+import { formatDate, formatMoney, formatRate } from "../../utils/format";
 import { presetRange } from "../../utils/dateRange";
 
 const COLUMNS = [
