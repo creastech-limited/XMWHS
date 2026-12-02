@@ -102,3 +102,42 @@ export interface CdrImportsResponse {
   pagination: Pagination;
   data: CdrImportRecord[];
 }
+
+export interface CdrPreviewAgent {
+  agentId: string;
+  name: string;
+  companyName: string | null;
+  calls: number;
+  invoice: {
+    calls: number;
+    subtotal: number;
+    vatRate: number;
+    vatAmount: number;
+    totalAmount: number;
+    notBilledCalls: number;
+  };
+}
+
+export interface CdrImportPreview {
+  preview: true;
+  fileName: string;
+  totalRows: number;
+  totals: { calls: number; amount: number; invoiceTotal: number };
+  agents: CdrPreviewAgent[];
+  skipped: {
+    skippedNoAnswer: number;
+    unmatched: number;
+    unassigned: number;
+    unpriced: number;
+    duplicates: number;
+    failed: number;
+  };
+  unmatchedNumbers: { number: string; calls: number }[];
+  rowErrors: unknown[];
+}
+
+export interface CdrImportPreviewResponse {
+  success: boolean;
+  message: string;
+  data: CdrImportPreview;
+}

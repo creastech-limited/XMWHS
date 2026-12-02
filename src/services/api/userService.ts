@@ -35,7 +35,7 @@ import type {
 } from '../../types/user';
 import type { DidNumber, CreateDidInput, CreateDidResponse, CreateDidBatchResult, DidClientReport, InvoicesResponse, InvoiceDetailResponse, DidMeNumber, DidMeReport, DidMeInvoice, DidMeInvoiceDetail, DidMeCallsResult, DidMeCall, DidMeCallsParams, DidMeDashboard, StoreReportTableResponse, StoreReportTableParams, StartPaymentResponse, VerifyPaymentResponse } from '../../types/agent';
 import type { FeeReport, FeeReportParams, } from '../../types/school';
-import type { CdrImportResponse, CdrImportResult, CdrImportsResponse } from '../../types/store';
+import type { CdrImportPreview, CdrImportPreviewResponse, CdrImportResponse, CdrImportResult, CdrImportsResponse } from '../../types/store';
 import axios from 'axios';
 
 let cached: { data: UserResponse; at: number; token: string | null } | null = null;
@@ -1628,10 +1628,23 @@ export const importDidCdr = async (file: File, force = false): Promise<CdrImport
         );
       }
     }
-    throw error; // everything else falls through to getApiErrorMessage in the page
+    throw error;
   }
 };
 
+
+// Preview a cdr import file (for DID store) without actually importing it
+export const previewDidCdr = async (file: File): Promise<CdrImportPreview> => {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const { data } = await apiClient.post<CdrImportPreviewResponse>(
+    '/api/did/store/cdr/imports/preview',
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  );
+  return data.data;
+};
 
 // Get store report table (for DID store)
 export const getStoreReportTable = async (
