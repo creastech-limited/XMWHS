@@ -22,7 +22,16 @@ import {
     getUserDisputes,
     createDisputeApi,
     getApiErrorMessage,
+    getMyDidInvoices
 } from '../../services';
+import html2canvas from 'html2canvas';
+import receiptTemplate from './didPaymentReceipt.html?raw';
+import xpaylogo from '../../assets/xpay.png?inline';
+import type { InvoiceSummary } from '../../types/agent';
+
+const TEMPLATE_LOGO_URL = 'https://api.xpay.ng/images/xpaylogo.png';
+
+const RAW_KEYS = new Set(['amountRows']);
 
 /* -------------------------------------------------------------------------- */
 /*  Config                                                                     */
@@ -79,6 +88,13 @@ type Transaction = {
     updatedAt?: string;
     timestamp: number;
     dateKey: string; // YYYY-MM-DD (local)
+    // in type Transaction
+    billingMonth?: string;
+    periodStart?: string;
+    periodEnd?: string;
+    callCount?: number;
+    subtotal?: number;
+    vat?: number;
 };
 
 type Wallet = { email?: string; firstName?: string; lastName?: string; phone?: string; type?: string };
@@ -188,6 +204,27 @@ const resolveParty = (raw: Wallet | string | undefined, fallbackEmail?: string, 
     return { name: fullName || email || fallbackName, email, phone: w?.phone };
 };
 
+const billingFromInvoice = (inv?: string) => {
+    const m = inv?.match(/^DID-(\d{4})(\d{2})-/);
+    return m
+        ? new Date(+m[1], +m[2] - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })
+        : undefined;
+};
+
+const escapeHtml = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const fillTemplate = (tpl: string, vars: Record<string, string>) =>
+    tpl.replace(/\{\{(\w+)\}\}/g, (_, key: string) =>
+        RAW_KEYS.has(key) ? (vars[key] ?? '') : escapeHtml(vars[key] || '—'),
+    );
+
+const amountRow = (label: string, value: string, strong = false) => `
+<tr>
+  <td style="padding:10px 16px; font-size:12px; color:#888; letter-spacing:1px; text-transform:uppercase; font-family:Arial,sans-serif; ${strong ? '' : 'border-bottom:1px solid #e6e9f5;'}">${label}</td>
+  <td style="padding:10px 16px; font-size:${strong ? 16 : 14}px; color:#1a1f6e; font-weight:bold; font-family:Arial,sans-serif; text-align:right; ${strong ? '' : 'border-bottom:1px solid #e6e9f5;'}">${value}</td>
+</tr>`;
+
 /* -------------------------------------------------------------------------- */
 /*  Small presentational components                                            */
 /* -------------------------------------------------------------------------- */
@@ -197,6 +234,7 @@ const STATUS_STYLES: Record<Status, string> = {
     Pending: 'bg-amber-50 text-amber-700',
     Failed: 'bg-red-50 text-red-700',
 };
+
 const STATUS_DOT: Record<Status, string> = {
     Completed: 'bg-green-500',
     Pending: 'bg-amber-500',
@@ -323,6 +361,24 @@ const DidAgentTransactionPage = () => {
 
     /* ------------------------------ Data fetching ------------------------------ */
 
+    const invoiceCache = useRef(new Map<string, InvoiceSummary>());
+
+    const loadInvoice = async (invoiceNumber?: string): Promise<InvoiceSummary | null> => {
+        if (!invoiceNumber) return null;
+        const hit = invoiceCache.current.get(invoiceNumber);
+        if (hit) return hit;
+
+        try {
+            const res = await getMyDidInvoices();
+            const list = (Array.isArray(res) ? res : (res as { data?: unknown[] }).data ?? []) as InvoiceSummary[];
+            list.forEach((inv) => invoiceCache.current.set(inv.invoiceNumber, inv));
+            return invoiceCache.current.get(invoiceNumber) ?? null;
+        } catch (err) {
+            console.error('Could not load invoice for receipt:', err);
+            return null;
+        }
+    };
+
     const fetchTransactions = useCallback(async (): Promise<Transaction[]> => {
         try {
             // The endpoint is paginated (50 per page by default), so pull every page.
@@ -352,6 +408,12 @@ const DidAgentTransactionPage = () => {
                         gateway?: string;
                         method?: string;
                         invoiceNumber?: string;
+                        billingMonth?: string;
+                        periodStart?: string;
+                        periodEnd?: string;
+                        callCount?: number;
+                        subtotal?: number;
+                        vat?: number;
                     };
                 };
 
@@ -410,6 +472,12 @@ const DidAgentTransactionPage = () => {
                     updatedAt: t.updatedAt ? String(t.updatedAt) : undefined,
                     timestamp: d.getTime(),
                     dateKey,
+                    billingMonth: t.metadata?.billingMonth,
+                    periodStart: t.metadata?.periodStart,
+                    periodEnd: t.metadata?.periodEnd,
+                    callCount: t.metadata?.callCount,
+                    subtotal: t.metadata?.subtotal,
+                    vat: t.metadata?.vat,
                 });
             });
 
@@ -581,7 +649,90 @@ const DidAgentTransactionPage = () => {
         return () => window.removeEventListener('keydown', onKey);
     }, [activeTx, closeDrawer]);
 
-    const generateReceiptPDF = (txn: Transaction) => {
+    const generateDidReceiptPDF = async (txn: Transaction) => {
+        const fmtDate = (iso?: string) =>
+            iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+
+        const inv = await loadInvoice(txn.invoiceNumber);
+
+        const subtotal = inv?.subtotal ?? txn.subtotal;
+        const vat = inv?.vatAmount ?? txn.vat;
+        const periodStart = inv?.periodStart ?? txn.periodStart;
+        const periodEnd = inv?.periodEnd ?? txn.periodEnd;
+        const callCount = inv?.callCount ?? txn.callCount;
+        const billingMonth =
+            txn.billingMonth ?? billingFromInvoice(txn.invoiceNumber ?? inv?.invoiceNumber);
+
+        const rows = [
+            subtotal !== undefined ? amountRow('Subtotal', nairaExact(subtotal)) : '',
+            vat !== undefined ? amountRow(`VAT${inv?.vatRate ? ` (${inv.vatRate}%)` : ''}`, nairaExact(vat)) : '',
+            amountRow('Total Paid', nairaExact(txn.amount), true),
+        ].join('');
+
+        const html = fillTemplate(receiptTemplate, {
+            companyName: txn.from.name,
+            storeName: txn.to.name,
+            invoiceNumber: txn.invoiceNumber ?? '',
+            billingMonth: billingMonth ?? '',
+            amountPaid: txn.amount.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+            paidDate: fmtDate(txn.createdAt),
+            paidDateTime: formatDateTime(txn.createdAt),
+            reference: txn.reference ?? txn.id,
+            periodStart: fmtDate(periodStart),
+            periodEnd: fmtDate(periodEnd),
+            callCount: callCount !== undefined ? callCount.toLocaleString() : '',
+            paymentMethod: txn.gateway ?? '',
+            amountRows: rows,
+        }).replace(TEMPLATE_LOGO_URL, xpaylogo);
+
+        const iframe = document.createElement('iframe');
+        iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:640px;height:3000px;border:0;';
+        document.body.appendChild(iframe);
+
+        try {
+            const idoc = iframe.contentDocument!;
+            idoc.open();
+            idoc.write(html);
+            idoc.close();
+
+            // wait for the logo and fonts
+            await Promise.all(
+                Array.from(idoc.images).map((img) =>
+                    img.complete ? null : new Promise((r) => { img.onload = img.onerror = () => r(null); }),
+                ),
+            );
+            await idoc.fonts?.ready;
+            await new Promise((r) => requestAnimationFrame(() => r(null)));
+
+            // measure the receipt itself, not the body
+            const target = idoc.querySelector('table') as HTMLElement;
+            const width = 640;
+            const height = Math.ceil(target.getBoundingClientRect().height);
+
+            const canvas = await html2canvas(target, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: '#f0f2f8',
+                width,
+                height,
+                windowWidth: width,
+                windowHeight: height,
+            });
+
+            const doc = new jsPDF({
+                orientation: width > height ? 'l' : 'p',
+                unit: 'px',
+                format: [width, height],
+                hotfixes: ['px_scaling'],
+            });
+            doc.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, width, height);
+            return doc;
+        } finally {
+            iframe.remove();
+        }
+    };
+
+    const generateBasicReceiptPDF = (txn: Transaction) => {
         const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: [100, 150] });
         const centerX = 50;
         const debit = txn.category === 'debit';
@@ -629,6 +780,19 @@ const DidAgentTransactionPage = () => {
         }
 
         return doc;
+    };
+
+    const downloadReceipt = async (txn: Transaction) => {
+        try {
+            const doc =
+                txn.rawType === 'did_invoice_payment'
+                    ? await generateDidReceiptPDF(txn)
+                    : generateBasicReceiptPDF(txn);
+            doc.save(`XPay_${txn.displayId}.pdf`);
+        } catch (err) {
+            console.error('Error generating receipt:', err);
+            alert('Could not generate the receipt. Please try again.');
+        }
     };
 
     // Throws on failure so the drawer form can show the error
@@ -903,7 +1067,7 @@ const DidAgentTransactionPage = () => {
                             tx={activeTx}
                             disputed={disputedIds.has(activeTx.id)}
                             onClose={closeDrawer}
-                            onDownload={() => generateReceiptPDF(activeTx).save(`XPay_${activeTx.displayId}.pdf`)}
+                            onDownload={() => downloadReceipt(activeTx)}
                             onSubmitDispute={handleSubmitDispute}
                         />
                     </aside>

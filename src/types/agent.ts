@@ -272,8 +272,8 @@ export interface DidMeInvoice {
   invoiceDate: string;
   createdAt: string;
   subtotal?: number;
-vatAmount?: number;
-vatRate?: number;
+  vatAmount?: number;
+  vatRate?: number;
 }
 
 export interface DidMeInvoiceByDid {
@@ -288,6 +288,16 @@ export interface DidMeInvoiceByDid {
   lowestPerMin: number;
   highestPerMin: number;
 }
+
+export type InvoiceSummary = {
+  invoiceNumber: string;
+  subtotal?: number;
+  vatAmount?: number;
+  vatRate?: number;
+  callCount?: number;
+  periodStart?: string;
+  periodEnd?: string;
+};
 
 export interface DidMeInvoiceDetail extends DidMeInvoice {
   byDid: DidMeInvoiceByDid[];
