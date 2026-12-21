@@ -709,7 +709,7 @@ const DidAgentTransactionPage = () => {
             const width = 640;
             const height = Math.ceil(target.getBoundingClientRect().height);
 
-            const canvas = await html2canvas(target, {
+            const options = {
                 scale: 2,
                 useCORS: true,
                 backgroundColor: '#f0f2f8',
@@ -717,7 +717,9 @@ const DidAgentTransactionPage = () => {
                 height,
                 windowWidth: width,
                 windowHeight: height,
-            });
+            };
+
+            const canvas = await html2canvas(target, options as Parameters<typeof html2canvas>[1]);
 
             const doc = new jsPDF({
                 orientation: width > height ? 'l' : 'p',
