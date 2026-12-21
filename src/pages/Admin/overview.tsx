@@ -125,22 +125,25 @@ const Overview = () => {
         const { wallets: walletJson, charges: chargesJson, users: usersJson } = await getAdminDashboardData();
 
         // Handle the users response to get total count
-        if (usersJson && usersJson.message) {
-          const numberMatch = usersJson.message.split(' ')[0];
-          const userCount = parseInt(numberMatch, 10);
+        // if (usersJson && usersJson.message) {
+        //   const numberMatch = usersJson.message.split(' ')[0];
+        //   const userCount = parseInt(numberMatch, 10);
 
-          if (!isNaN(userCount)) {
-            setTotalUsers(userCount);
-          } else if (usersJson.data && Array.isArray(usersJson.data)) {
-            setTotalUsers(usersJson.data.length);
-          } else {
-            setTotalUsers(0);
-          }
-        } else if (usersJson && usersJson.data && Array.isArray(usersJson.data)) {
-          setTotalUsers(usersJson.data.length);
-        } else {
-          setTotalUsers(0);
-        }
+        //   if (!isNaN(userCount)) {
+        //     setTotalUsers(userCount);
+        //   } else if (usersJson.data && Array.isArray(usersJson.data)) {
+        //     setTotalUsers(usersJson.data.length);
+        //   } else {
+        //     setTotalUsers(0);
+        //   }
+        // } else if (usersJson && usersJson.data && Array.isArray(usersJson.data)) {
+        //   setTotalUsers(usersJson.data.length);
+        // } else {
+        //   setTotalUsers(0);
+        // }
+
+        // Total count of all fetched users
+        setTotalUsers(usersJson.data.length);
 
         // Process users by role for pie chart - MOVED INSIDE useEffect
         if (usersJson && usersJson.data && Array.isArray(usersJson.data)) {
@@ -163,10 +166,10 @@ const Overview = () => {
 
           const roleData = Object.entries(roleCounts)
             .map(([role, count]) => ({
-            role: role.charAt(0).toUpperCase() + role.slice(1),
-            count: count as number,
-            color: roleColors[role as keyof typeof roleColors] || '#6B7280',
-            percentage: totalRoleUsers > 0 ? ((count as number) / totalRoleUsers) * 100 : 0
+              role: role.charAt(0).toUpperCase() + role.slice(1),
+              count: count as number,
+              color: roleColors[role as keyof typeof roleColors] || '#6B7280',
+              percentage: totalRoleUsers > 0 ? ((count as number) / totalRoleUsers) * 100 : 0
             }))
             .sort((a, b) => b.count - a.count);
 
@@ -503,7 +506,7 @@ const Overview = () => {
                         </div>
                       </div>
 
-                      <div className="flex flex-col gap-3 lg:max-h-[26rem] lg:justify-center lg:overflow-y-auto lg:pr-1">
+                      <div className="flex flex-col gap-3 lg:max-h-[26rem] lg:overflow-y-auto lg:pr-1">
                         {usersByRole.map((item, index) => (
                           <button
                             key={item.role}
@@ -557,8 +560,8 @@ const Overview = () => {
                     <div key={index} className="p-4 hover:bg-gray-50 transition-colors">
                       <div className="flex items-center space-x-4">
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center ${transaction.lastTransactionType === 'credit'
-                            ? 'bg-green-100 text-green-600'
-                            : 'bg-red-100 text-red-600'
+                          ? 'bg-green-100 text-green-600'
+                          : 'bg-red-100 text-red-600'
                           }`}>
                           {transaction.lastTransactionType === 'credit' ? (
                             <ArrowUpRight className="h-5 w-5" />

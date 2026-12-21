@@ -78,6 +78,7 @@ import InvoicePaymentCallback from './pages/Public Pages/InvoicePaymentCallback.
 import DidAgentTransactionPage from './pages/DidAgent/DidAgentTransactionPage.js';
 import { DIDStoreRoute } from './components/shared/DIDStoreRoute.js';
 import AggregatorsPage from './pages/Admin/Aggregates.js';
+import { SessionTimeoutModal } from './components/shared/SessionTimeoutModal.js';
 
 
 function App() {
@@ -85,8 +86,9 @@ function App() {
     <Router>
       <AuthProvider>
         <SchoolThemeProvider>
-          <Routes>
+            <SessionTimeoutModal />
 
+          <Routes>
             <Route path="/privacyAndPolicy" element={<PrivacyAndPolicy />} />
             <Route path="/terms" element={<PrivacyAndPolicy />} />
             <Route path="/success" element={<SuccessPage />} />

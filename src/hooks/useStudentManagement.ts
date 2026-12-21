@@ -343,9 +343,10 @@ export const useStudentManagement = () => {
     }
   }, [token, schoolId]);
 
+  
   const fetchStudents = useCallback(async () => {
     if (!token || !schoolId) return;
-    setLoading(true);
+    if (students.length === 0) setLoading(true);
     try {
       const data: StudentsResponse = await getStudentsBySchoolId(schoolId);
       if (data.message && data.message.includes('No students found')) {
@@ -353,8 +354,7 @@ export const useStudentManagement = () => {
         return;
       }
 
-      // getStudentsBySchoolId now returns normalized data via normalizeStudentData
-      // so data.data should already be normalized. Use it directly, with a safety fallback.
+
       let studentArray: Student[] = [];
       const rawList = data.data || (data as any).students || [];
       if (Array.isArray(rawList)) {
@@ -845,6 +845,7 @@ Michael,Johnson,michael.j@example.com,"+2348034567890",SS 1`;
     handleExport,
     handleSetPin,
     handleUpdatePin,
+    fetchStudents,
     // Snackbar
     snackbar,
     setSnackbar,

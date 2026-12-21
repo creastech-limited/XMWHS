@@ -4,6 +4,7 @@ import {
   getMyDidInvoices,
   getMyDidInvoiceById,
   startDidInvoicePayment,
+  verifyDidInvoicePayment,
   getMyDidDashboard,
 } from "../../services/api/userService";
 import { usePayInvoice } from "../../hooks/usePayInvoice";
@@ -28,10 +29,15 @@ const ghostBtn =
 const payBtn =
   "whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100";
 
+const verifyBtn =
+  "whitespace-nowrap rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-[#0f1535] transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100 disabled:opacity-60";
+
 const statusClasses: Record<string, string> = {
   pending: "bg-amber-50 text-amber-700",
   paid: "bg-emerald-50 text-emerald-700",
 };
+
+type FeedbackMsg = { type: "success" | "error"; text: string };
 
 const StatusPill = ({ status }: { status: string }) => (
   <span
@@ -55,10 +61,12 @@ const InvoiceModal = ({
   invoiceId,
   onClose,
   onPay,
+  onVerify,
 }: {
   invoiceId: string;
   onClose: () => void;
   onPay: (invoice: DidMeInvoiceDetail) => void;
+  onVerify: (invoice: DidMeInvoiceDetail) => void;
 }) => {
   const [invoice, setInvoice] = useState<DidMeInvoiceDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -207,7 +215,10 @@ const InvoiceModal = ({
             </div>
 
             {invoice.status === "pending" && (
-              <div className="mt-6 text-right">
+              <div className="mt-6 flex justify-end gap-2">
+                <button type="button" className={verifyBtn} onClick={() => onVerify(invoice)}>
+                  Reverify payment
+                </button>
                 <button type="button" className={payBtn} onClick={() => onPay(invoice)}>
                   Make Payment
                 </button>
@@ -216,6 +227,107 @@ const InvoiceModal = ({
           </>
         )}
       </div>
+    </div>
+  );
+};
+
+/* ---------- Verify payment modal ---------- */
+
+const VerifyModal = ({
+  invoiceNumber,
+  verifying,
+  error,
+  onClose,
+  onSubmit,
+}: {
+  invoiceNumber: string;
+  verifying: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: (reference: string) => void;
+}) => {
+  const [reference, setReference] = useState("");
+
+  useEffect(() => {
+    // Capture phase + stopPropagation so Escape closes only this modal,
+    // not the invoice modal underneath it.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      if (!verifying) onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose, verifying]);
+
+  const trimmed = reference.trim();
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (trimmed && !verifying) onSubmit(trimmed);
+  };
+
+  return (
+    <div
+      onClick={() => !verifying && onClose()}
+      className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/50 p-4"
+    >
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-lg font-semibold text-[#0f1535]">Reverify payment</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={verifying}
+            aria-label="Close"
+            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100 disabled:opacity-50"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <p className="mb-4 text-sm text-slate-500">
+          Enter the transaction reference from your payment receipt to check the payment for{" "}
+          <span className="font-semibold text-[#0f1535]">{invoiceNumber}</span>.
+        </p>
+
+        <label htmlFor="payment-reference" className="mb-1.5 block text-sm font-semibold text-[#0f1535]">
+          Transaction reference
+        </label>
+        <input
+          id="payment-reference"
+          type="text"
+          autoFocus
+          autoComplete="off"
+          value={reference}
+          onChange={(e) => setReference(e.target.value)}
+          disabled={verifying}
+          className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-[#0f1535] placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100 disabled:bg-slate-50"
+        />
+
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-red-600">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-6 flex justify-end gap-2">
+          <button type="button" onClick={onClose} disabled={verifying} className={ghostBtn}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!trimmed || verifying}
+            className={`${payBtn} disabled:opacity-60`}
+          >
+            {verifying ? "Verifying…" : "Verify payment"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 };
@@ -229,6 +341,11 @@ const DidAgentInvoices = () => {
 
   const [menu, setMenu] = useState<{ id: string; top: number; right: number } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [verifyTarget, setVerifyTarget] = useState<DidMeInvoice | DidMeInvoiceDetail | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifyMsg, setVerifyMsg] = useState<FeedbackMsg | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -272,12 +389,55 @@ const DidAgentInvoices = () => {
   );
   const handleMakePayment = (invoice: DidMeInvoice | DidMeInvoiceDetail) => pay(invoice._id);
 
+  const handleVerify = (invoice: DidMeInvoice | DidMeInvoiceDetail) => {
+    setVerifyError(null);
+    setVerifyMsg(null);
+    setVerifyTarget(invoice);
+  };
+
+  const closeVerify = useCallback(() => {
+    setVerifyTarget(null);
+    setVerifyError(null);
+  }, []);
+
+  const submitVerify = async (reference: string) => {
+    if (!verifyTarget) return;
+    try {
+      setVerifying(true);
+      setVerifyError(null);
+      await verifyDidInvoicePayment(verifyTarget._id, reference);
+      setVerifyMsg({
+        type: "success",
+        text: `Payment for ${verifyTarget.invoiceNumber} has been verified.`,
+      });
+      setVerifyTarget(null);
+      setSelectedId(null); // close the invoice modal if it was open
+      await load(); // refresh statuses
+    } catch (err: any) {
+      // Keep the modal open so the reference can be corrected.
+      setVerifyError(err?.response?.data?.message || "Verification failed. Check the reference and try again.");
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   return (
     <div className="p-2">
       <div className="mb-6">
         <h2 className="text-2xl font-bold text-[#0B1437]">Invoices</h2>
         <p className="mt-1 text-sm text-slate-500">Your invoices and payment status.</p>
       </div>
+
+      {payError && <p className="mb-4 text-sm text-red-600">{payError}</p>}
+      {verifyMsg && (
+        <p
+          role="status"
+          className={`mb-4 text-sm ${verifyMsg.type === "success" ? "text-emerald-600" : "text-red-600"
+            }`}
+        >
+          {verifyMsg.text}
+        </p>
+      )}
 
       <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white">
         <div className="overflow-x-auto">
@@ -361,14 +521,23 @@ const DidAgentInvoices = () => {
                     </td>
                     <td className="px-6 py-4 text-right">
                       {inv.status === "pending" && (
-                        <button
-                          type="button"
-                          className={`${payBtn} disabled:opacity-60`}
-                          disabled={payingId === inv._id}
-                          onClick={() => handleMakePayment(inv)}
-                        >
-                          {payingId === inv._id ? "Redirecting…" : "Make Payment"}
-                        </button>
+                        <div className="flex justify-end gap-2">
+                          {/* <button
+                            type="button"
+                            className={verifyBtn}
+                            onClick={() => handleVerify(inv)}
+                          >
+                            Reverify
+                          </button> */}
+                          <button
+                            type="button"
+                            className={`${payBtn} disabled:opacity-60`}
+                            disabled={payingId === inv._id}
+                            onClick={() => handleMakePayment(inv)}
+                          >
+                            {payingId === inv._id ? "Redirecting…" : "Make Payment"}
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -399,13 +568,22 @@ const DidAgentInvoices = () => {
         </div>
       )}
 
-      {payError && <p className="mb-4 text-sm text-red-600">{payError}</p>}
-
       {selectedId && (
         <InvoiceModal
           invoiceId={selectedId}
           onClose={() => setSelectedId(null)}
           onPay={handleMakePayment}
+          onVerify={handleVerify}
+        />
+      )}
+
+      {verifyTarget && (
+        <VerifyModal
+          invoiceNumber={verifyTarget.invoiceNumber}
+          verifying={verifying}
+          error={verifyError}
+          onClose={closeVerify}
+          onSubmit={submitVerify}
         />
       )}
     </div>

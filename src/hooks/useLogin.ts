@@ -116,6 +116,20 @@ export const useLogin = () => {
         return;
       }
 
+      // localStorage.setItem('token', data.accessToken);
+      // const savedToken = localStorage.getItem('token');
+      // // const datatoken = data.accessToken;
+      // // console.log("datatoken", datatoken);
+      // // console.log("savedToken", savedToken);
+
+      // if (savedToken !== data.accessToken) {
+      //   localStorage.removeItem('token');
+      //   localStorage.removeItem('user');
+      //   alert('You want to hack me? You can do better');
+      //   // window.location.href = '/login';
+      //   return;
+      // }
+
       // login() redirects to the right home route itself (see AuthContext)
       login(data.user as User, data.accessToken);
 
@@ -155,3 +169,5 @@ export const useLogin = () => {
     handleSubmit
   };
 };
+
+// "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjY4NTExZTViNDgwMTljMmNhM2E2MDBkZiIsImVtYWlsIjoidGVlYWdlbnQxQHlvcG1haWwuY29tIiwiZmlyc3ROYW1lIjoidGVlIiwibGFzdE5hbWUiOiJhZ2VudDEiLCJpYXQiOjE3OTYzODQ2MTMsImV4cCI6MTc5NjM4NzAxM30.RfnFpFNwXurfuVg8Lnr3XK8ZjyqF44OAI7OBqV4QLWo",

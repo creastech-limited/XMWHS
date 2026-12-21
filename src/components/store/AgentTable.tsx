@@ -168,7 +168,7 @@ const AgentTable: React.FC<AgentTableProps> = ({
       </table>
 
       {/* Action menu */}
-      {isDIDStore  && menuAgent && (
+      {isDIDStore && menuAgent && (
         <>
           <div className="fixed inset-0 z-30" onClick={closeMenu} />
           <div
@@ -176,31 +176,36 @@ const AgentTable: React.FC<AgentTableProps> = ({
             className="fixed z-40 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl"
             style={{ top: menuPos.top, left: menuPos.left, width: MENU_WIDTH }}
           >
-            <button
-              role="menuitem"
-              onClick={() => {
-                const a = menuAgent;
-                closeMenu();
-                onSetRate(a);
-              }}
-              className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
-            >
-              <Coins className="h-4 w-4 text-slate-500" />
-              {menuHasRate ? 'Get rate' : 'Set rate'}
-            </button>
+            {/* Rate and report are only for DID-enabled agents */}
+            {menuAgent.isDIDAgent && (
+              <>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    const a = menuAgent;
+                    closeMenu();
+                    onSetRate(a);
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
+                >
+                  <Coins className="h-4 w-4 text-slate-500" />
+                  {menuHasRate ? 'Get rate' : 'Set rate'}
+                </button>
 
-            <button
-              role="menuitem"
-              onClick={() => {
-                const a = menuAgent;
-                closeMenu();
-                onViewReport(a);
-              }}
-              className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
-            >
-              <FileText className="h-4 w-4 text-slate-500" />
-              View report
-            </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    const a = menuAgent;
+                    closeMenu();
+                    onViewReport(a);
+                  }}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
+                >
+                  <FileText className="h-4 w-4 text-slate-500" />
+                  View report
+                </button>
+              </>
+            )}
 
             <button
               role="menuitem"

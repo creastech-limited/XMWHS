@@ -274,6 +274,7 @@ export interface DidMeInvoice {
   subtotal?: number;
   vatAmount?: number;
   vatRate?: number;
+  paymentReference?: string | null;
 }
 
 export interface DidMeInvoiceByDid {

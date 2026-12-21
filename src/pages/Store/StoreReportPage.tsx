@@ -138,7 +138,21 @@ const StoreReportPage = () => {
 
     useEffect(() => {
         getDidClients().then(setAgents).catch(() => setAgents([]));
-        getDidNumbers().then(setDids).catch(() => setDids([]));
+
+        const loadAllDids = async () => {
+            const all: DidNumber[] = [];
+            let p = 1;
+            let totalPages = 1;
+            do {
+                const res = await getDidNumbers(p, 50);
+                all.push(...res.data);
+                totalPages = res.pagination.totalPages;
+                p += 1;
+            } while (p <= totalPages);
+            setDids(all);
+        };
+
+        loadAllDids().catch(() => setDids([]));
     }, []);
 
     // the agent a DID is assigned to (assignedTo is a string id or an object)
@@ -456,8 +470,8 @@ const StoreReportPage = () => {
                                         disabled={loading}
                                         onClick={() => setPage(item)}
                                         className={`min-w-[2.25rem] rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${item === page
-                                                ? "border-slate-900 bg-slate-900 text-white"
-                                                : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                                            ? "border-slate-900 bg-slate-900 text-white"
+                                            : "border-slate-200 text-slate-600 hover:bg-slate-50"
                                             } disabled:cursor-not-allowed disabled:opacity-50`}
                                     >
                                         {item}

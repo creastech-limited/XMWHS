@@ -20,6 +20,7 @@ import AgentReportModal from '../../components/store/AgentReportModal';
 import { downloadCsv, slugify } from '../../utils/Exportcsv';
 import { getDidRates, toggleAgentDID } from '../../services';
 import type { StoreAgent } from '../../types';
+import ConfirmModal from '../../components/store/ConfirmModal';
 
 type Filter = 'all' | 'active' | 'inactive';
 const isActive = isAgentActive;
@@ -77,6 +78,8 @@ const ManageAgentsPage: React.FC = () => {
     getStoreName,
   } = useManageAgents();
 
+  const [didTarget, setDidTarget] = useState<AgentRow | null>(null);
+
   // true for DID stores, false for normal stores
   const isDIDStore = useIsDIDStore();
 
@@ -102,7 +105,7 @@ const ManageAgentsPage: React.FC = () => {
 
   // Load every client's rate once (DID stores only), then keep the map up to date locally when a rate is saved.
   useEffect(() => {
-    if (!isDIDStore) return; 
+    if (!isDIDStore) return;
 
     let cancelled = false;
     getDidRates()
@@ -143,17 +146,13 @@ const ManageAgentsPage: React.FC = () => {
     }
   };
 
-  // Enable / disable DID for an agent
-  const toggleAgentDIDStatus = async (agent: AgentRow) => {
-    if (!isDIDStore) return; // safety net: normal stores can't toggle DID
-    if (didPendingIds.has(agent.id)) return;
+  // Enable / disable DID once confirmed in the modal
+  const toggleAgentDIDStatus = async () => {
+    if (!isDIDStore || !didTarget || didPendingIds.has(didTarget.id)) return;
 
+    const agent = didTarget;
     const enable = !agent.isDIDAgent;
     const name = agent.fullName || agent.email || 'this agent';
-
-    if (!window.confirm(`Are you sure you want to ${enable ? 'enable' : 'disable'} DID for ${name}?`)) {
-      return;
-    }
 
     setDidPendingIds((prev) => new Set(prev).add(agent.id));
     try {
@@ -168,6 +167,7 @@ const ManageAgentsPage: React.FC = () => {
         next.delete(agent.id);
         return next;
       });
+      setDidTarget(null);
     }
   };
 
@@ -292,8 +292,8 @@ const ManageAgentsPage: React.FC = () => {
                   }}
                   aria-pressed={filter === c.id}
                   className={`rounded-md border px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${filter === c.id
-                      ? 'border-slate-900 bg-slate-900 text-white'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                 >
                   {c.label} <span className="ml-1 opacity-70">{c.count}</span>
@@ -313,7 +313,7 @@ const ManageAgentsPage: React.FC = () => {
                 isDIDStore={isDIDStore}
                 onToggleStatus={toggleAgent}
                 pendingIds={pendingIds}
-                onToggleDID={toggleAgentDIDStatus}
+                onToggleDID={setDidTarget}
                 didPendingIds={didPendingIds}
                 ratesByAgent={ratesByAgent}
                 onSetRate={setRateAgent}
@@ -369,6 +369,19 @@ const ManageAgentsPage: React.FC = () => {
 
           <AgentReportModal agent={reportAgent} onClose={() => setReportAgent(null)} />
         </>
+      )}
+
+      {didTarget && (
+        <ConfirmModal
+          title={didTarget.isDIDAgent ? 'Disable DID?' : 'Enable DID?'}
+          message={`Are you sure you want to ${didTarget.isDIDAgent ? 'disable' : 'enable'} DID for ${didTarget.fullName || didTarget.email || 'this agent'
+            }?`}
+          confirmLabel={didTarget.isDIDAgent ? 'Disable' : 'Enable'}
+          danger={!!didTarget.isDIDAgent}
+          loading={didPendingIds.has(didTarget.id)}
+          onConfirm={toggleAgentDIDStatus}
+          onClose={() => setDidTarget(null)}
+        />
       )}
     </div>
   );

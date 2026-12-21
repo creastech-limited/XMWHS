@@ -1,257 +1,36 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { jsPDF } from 'jspdf';
 import {
     Search as SearchIcon,
     Download,
-    Check,
     Clock,
-    X,
-    Copy,
     RefreshCw,
     ArrowLeftRight,
-    ChevronDown,
     ChevronLeft,
     ChevronRight,
-    AlertTriangle,
     AlertCircle,
     Receipt,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { TransactionsResponse, UserResponse } from '../../types';
 import { getUserDetails, getUserTransactions } from '../../services';
-
-/* -------------------------------------------------------------------------- */
-/*  Types                                                                      */
-/* -------------------------------------------------------------------------- */
-
-type Status = 'Completed' | 'Pending' | 'Failed';
-
-type Transaction = {
-    id: string; // full id from the API
-    displayId: string; // short id for the table, e.g. TXN-8B65A1
-    reference?: string;
-    status: Status;
-    category: 'credit' | 'debit' | '';
-    method: string;
-    amount: number;
-    charges: number;
-    balanceBefore?: number;
-    balanceAfter?: number;
-    agent: string;
-    agentEmail: string;
-    agentPhone?: string;
-    customer: string;
-    customerEmail: string;
-    customerPhone?: string;
-    description?: string;
-    errorCode?: string;
-    createdAt: string; // ISO
-    updatedAt?: string;
-    timestamp: number;
-    dateKey: string; // YYYY-MM-DD (local)
-};
-
-type AppUser = {
-    _id: string;
-    name: string;
-    email: string;
-    role: string;
-    senderEmail?: string;
-    senderWalletId?: string;
-    status?: string;
-    createdAt?: string;
-    updatedAt?: string;
-};
-
-type Wallet = { email?: string; firstName?: string; lastName?: string; phone?: string };
-
-/* -------------------------------------------------------------------------- */
-/*  Helpers                                                                    */
-/* -------------------------------------------------------------------------- */
-
-const naira = (n: number) => `₦${n.toLocaleString()}`;
-const nairaExact = (n: number) =>
-    `₦${n.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
-
-const formatMethod = (type: string) =>
-    type ? titleCase(type.replace(/_(received|sent)$/, '').replace(/_/g, ' ').trim()) : 'Wallet Transfer';
-
-const formatTime = (d: Date) =>
-    d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-
-const formatDateTime = (iso?: string) => {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, ${formatTime(d)}`;
-};
-
-const dayLabel = (dateKey: string) => {
-    const [y, m, d] = dateKey.split('-').map(Number);
-    const date = new Date(y, m - 1, d);
-    const today = new Date();
-    const yesterday = new Date();
-    yesterday.setDate(today.getDate() - 1);
-
-    const base = date.toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'long',
-        ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' as const } : {}),
-    });
-    if (date.toDateString() === today.toDateString()) return `Today, ${base}`;
-    if (date.toDateString() === yesterday.toDateString()) return `Yesterday, ${base}`;
-    return `${date.toLocaleDateString('en-GB', { weekday: 'long' })}, ${base}`;
-};
-
-const initials = (name: string) =>
-    name
-        .replace(/@.*/, '')
-        .split(/[\s._-]+/)
-        .filter(Boolean)
-        .map((w) => w[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2) || '?';
-
-const AVATAR_COLORS = ['bg-indigo-600', 'bg-teal-600', 'bg-amber-600', 'bg-rose-600', 'bg-sky-600'];
-const avatarColor = (name: string) =>
-    AVATAR_COLORS[name.split('').reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_COLORS.length];
-
-const pageList = (current: number, total: number): (number | '…')[] => {
-    const set = new Set([1, total, current - 1, current, current + 1].filter((p) => p >= 1 && p <= total));
-    const sorted = [...set].sort((a, b) => a - b);
-    const out: (number | '…')[] = [];
-    sorted.forEach((p, i) => {
-        if (i > 0 && p - sorted[i - 1] > 1) out.push('…');
-        out.push(p);
-    });
-    return out;
-};
-
-const toCsv = (rows: Transaction[]) => {
-    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-    const header = ['Transaction ID', 'Reference', 'Date', 'Agent', 'Agent email', 'Customer', 'Customer email', 'Method', 'Type', 'Amount', 'Charges', 'Status'];
-    const lines = rows.map((t) =>
-        [t.id, t.reference ?? '', formatDateTime(t.createdAt), t.agent, t.agentEmail, t.customer, t.customerEmail, t.method, t.category, t.amount, t.charges, t.status]
-            .map(esc)
-            .join(','),
-    );
-    return [header.map(esc).join(','), ...lines].join('\n');
-};
-
-/* -------------------------------------------------------------------------- */
-/*  Small presentational components                                            */
-/* -------------------------------------------------------------------------- */
-
-const STATUS_STYLES: Record<Status, string> = {
-    Completed: 'bg-green-50 text-green-700',
-    Pending: 'bg-amber-50 text-amber-700',
-    Failed: 'bg-red-50 text-red-700',
-};
-const STATUS_DOT: Record<Status, string> = {
-    Completed: 'bg-green-500',
-    Pending: 'bg-amber-500',
-    Failed: 'bg-red-500',
-};
-
-const StatusPill = ({ status }: { status: Status }) => (
-    <span className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-md text-xs font-semibold ${STATUS_STYLES[status]}`}>
-        <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[status]}`} />
-        {status}
-    </span>
-);
-
-const AgentAvatar = ({ name, size = 'md' }: { name: string; size?: 'md' | 'lg' }) => (
-    <div
-        className={`${size === 'lg' ? 'h-10 w-10 text-sm' : 'h-8 w-8 text-xs'} shrink-0 rounded-lg ${avatarColor(name)} text-white font-bold flex items-center justify-center`}
-    >
-        {initials(name)}
-    </div>
-);
-
-const StatCard = ({ label, value, sub }: { label: string; value: string; sub: string }) => (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-        <p className="text-2xl font-bold text-[#0b1230] mt-1.5">{value}</p>
-        <p className="text-xs text-slate-500 mt-1">{sub}</p>
-    </div>
-);
-
-const FilterSelect = ({
-    icon,
-    label,
-    value,
-    onChange,
-    options,
-}: {
-    icon: React.ReactNode;
-    label: string;
-    value: string;
-    onChange: (v: string) => void;
-    options: { value: string; label: string }[];
-}) => {
-    const active = value !== 'all';
-    return (
-        <label
-            className={`relative inline-flex items-center gap-2 h-9 pl-3 pr-8 rounded-lg border text-sm cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#0b1230]/20 ${active ? 'bg-indigo-50 border-indigo-200 text-[#0b1230]' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-        >
-            {icon}
-            <span>{label}</span>
-            <select
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-                className="appearance-none bg-transparent font-semibold text-slate-900 focus:outline-none cursor-pointer pr-1"
-            >
-                {options.map((o) => (
-                    <option key={o.value} value={o.value}>
-                        {o.label}
-                    </option>
-                ))}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
-        </label>
-    );
-};
-
-const CopyButton = ({ value }: { value: string }) => {
-    const [copied, setCopied] = useState(false);
-    return (
-        <button
-            type="button"
-            aria-label="Copy"
-            onClick={async (e) => {
-                e.stopPropagation();
-                try {
-                    await navigator.clipboard.writeText(value);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                } catch {
-                    /* clipboard unavailable */
-                }
-            }}
-            className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-        >
-            {copied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
-        </button>
-    );
-};
-
-const DrawerSection = ({ title, children }: { title: string; children: React.ReactNode }) => (
-    <section className="px-5 py-5 border-b border-slate-200 last:border-b-0">
-        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-3">{title}</h4>
-        <dl className="space-y-2.5">{children}</dl>
-    </section>
-);
-
-const DetailRow = ({ label, children }: { label: string; children: React.ReactNode }) => (
-    <div className="flex items-center justify-between gap-4 text-sm">
-        <dt className="text-slate-500 shrink-0">{label}</dt>
-        <dd className="text-slate-900 font-medium text-right min-w-0 flex items-center justify-end gap-1">{children}</dd>
-    </div>
-);
+import type { AppUser, Status, Transaction, Wallet } from '../../types/transaction';
+import {
+    dayLabel,
+    formatDateTime,
+    formatMethod,
+    formatTime,
+    initials,
+    naira,
+    pageList,
+    toCsv,
+} from '../../utils/storeTransactions';
+import StatusPill from '../../components/store/StoreTransactions/StatusPill';
+import AgentAvatar from '../../components/store/StoreTransactions/AgentAvatar';
+import StatCard from '../../components/store/StoreTransactions/StatCard';
+import FilterSelect from '../../components/store/StoreTransactions/FilterSelect';
+import { useTransactionDrawer } from '../../hooks/useTransactionDrawer';
+import TransactionDrawer from '../../components/store/StoreTransactions/TransactionDrawer';
 
 /* -------------------------------------------------------------------------- */
 /*  Page                                                                       */
@@ -269,10 +48,7 @@ const STransactionHistoryPage = () => {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
 
-    // Receipt drawer
-    const [activeTx, setActiveTx] = useState<Transaction | null>(null);
-    const [drawerOpen, setDrawerOpen] = useState(false);
-    const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const { activeTx, drawerOpen, openDrawer, closeDrawer } = useTransactionDrawer();
 
     /* ------------------------------ Data fetching ------------------------------ */
 
@@ -560,25 +336,6 @@ const STransactionHistoryPage = () => {
         a.click();
         URL.revokeObjectURL(url);
     };
-
-    const openDrawer = (tx: Transaction) => {
-        if (closeTimer.current) clearTimeout(closeTimer.current);
-        setActiveTx(tx);
-        requestAnimationFrame(() => requestAnimationFrame(() => setDrawerOpen(true)));
-    };
-
-    const closeDrawer = useCallback(() => {
-        setDrawerOpen(false);
-        if (closeTimer.current) clearTimeout(closeTimer.current);
-        closeTimer.current = setTimeout(() => setActiveTx(null), 300);
-    }, []);
-
-    useEffect(() => {
-        if (!activeTx) return;
-        const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeDrawer();
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [activeTx, closeDrawer]);
 
     const generateReceiptPDF = (txn: Transaction) => {
         const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: [100, 150] });
@@ -882,23 +639,13 @@ const STransactionHistoryPage = () => {
 
             {/* ------------------------- Receipt drawer (slides from right) ------------------------- */}
             {activeTx && (
-                <div className="fixed inset-0 z-[999]" role="dialog" aria-modal="true" aria-label="Transaction details">
-                    <div
-                        onClick={closeDrawer}
-                        className={`absolute inset-0 bg-[#0b1230]/30 transition-opacity duration-300 ${drawerOpen ? 'opacity-100' : 'opacity-0'}`}
-                    />
-                    <aside
-                        className={`absolute right-0 top-0 h-full w-full sm:w-[420px] bg-white shadow-2xl flex flex-col transition-transform duration-300 ease-out ${drawerOpen ? 'translate-x-0' : 'translate-x-full'
-                            }`}
-                    >
-                        <DrawerContent
-                            tx={activeTx}
-                            onClose={closeDrawer}
-                            onDownload={() => generateReceiptPDF(activeTx).save(`XPay_${activeTx.displayId}.pdf`)}
-                            onDispute={() => handleRaiseDispute(activeTx)}
-                        />
-                    </aside>
-                </div>
+                <TransactionDrawer
+                    tx={activeTx}
+                    open={drawerOpen}
+                    onClose={closeDrawer}
+                    onDownload={(tx) => generateReceiptPDF(tx).save(`XPay_${tx.displayId}.pdf`)}
+                    onDispute={handleRaiseDispute}
+                />
             )}
         </div>
     );
@@ -986,165 +733,6 @@ const GroupRows = ({
         })}
     </>
 );
-
-/* -------------------------------------------------------------------------- */
-/*  Drawer content                                                             */
-/* -------------------------------------------------------------------------- */
-
-const DrawerContent = ({
-    tx,
-    onClose,
-    onDownload,
-    onDispute,
-}: {
-    tx: Transaction;
-    onClose: () => void;
-    onDownload: () => void;
-    onDispute: () => void;
-}) => {
-    const debit = tx.category === 'debit';
-    const net = debit ? tx.amount + tx.charges : tx.amount - tx.charges;
-
-    const second =
-        tx.status === 'Completed'
-            ? {
-                title: 'Settled to wallet',
-                meta: `${formatDateTime(tx.updatedAt || tx.createdAt)}${tx.balanceAfter !== undefined ? ` · New balance ${naira(tx.balanceAfter)}` : ''
-                    }`,
-                state: 'done' as const,
-            }
-            : tx.status === 'Pending'
-                ? { title: 'Awaiting confirmation', meta: 'This will update once the payment clears', state: 'pending' as const }
-                : {
-                    title: 'Payment failed',
-                    meta: tx.errorCode ? `Error code: ${tx.errorCode}` : 'This payment did not go through',
-                    state: 'failed' as const,
-                };
-
-    const steps = [
-        {
-            title: debit ? 'Payment sent' : 'Payment received',
-            meta: `${formatDateTime(tx.createdAt)} · From ${tx.customer}`,
-            state: 'done' as const,
-        },
-        second,
-    ];
-
-    return (
-        <>
-            {/* Header */}
-            <div className="px-5 pt-5 pb-4 border-b border-slate-200 flex items-start justify-between gap-3">
-                <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Transaction</p>
-                    <div className="flex items-center gap-3 mt-1 flex-wrap">
-                        <span className="text-2xl font-bold text-[#0b1230]">{nairaExact(tx.amount)}</span>
-                        <StatusPill status={tx.status} />
-                    </div>
-                </div>
-                <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label="Close"
-                    className="h-8 w-8 shrink-0 flex items-center justify-center rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
-                >
-                    <X className="w-4 h-4" />
-                </button>
-            </div>
-
-            {/* Body */}
-            <div className="flex-1 overflow-y-auto">
-                <DrawerSection title="Payment">
-                    <DetailRow label="Transaction ID">
-                        <span className="font-mono text-xs truncate max-w-[210px]">{tx.id}</span>
-                        <CopyButton value={tx.id} />
-                    </DetailRow>
-                    {tx.reference && (
-                        <DetailRow label="Reference">
-                            <span className="font-mono text-xs truncate max-w-[210px]">{tx.reference}</span>
-                            <CopyButton value={tx.reference} />
-                        </DetailRow>
-                    )}
-                    <DetailRow label="Amount charged">{nairaExact(tx.amount)}</DetailRow>
-                    <DetailRow label="Charges">{tx.charges ? `−${nairaExact(tx.charges)}` : nairaExact(0)}</DetailRow>
-                    <DetailRow label={debit ? 'Total debited' : 'Net to wallet'}>
-                        <span className={`font-bold ${debit ? 'text-red-600' : 'text-green-600'}`}>
-                            {debit ? '−' : ''}
-                            {nairaExact(net)}
-                        </span>
-                    </DetailRow>
-                    <DetailRow label="Method">{tx.method}</DetailRow>
-                    {tx.description && <DetailRow label="Note">{tx.description}</DetailRow>}
-                </DrawerSection>
-
-                <DrawerSection title="Parties">
-                    <DetailRow label="Agent">
-                        <AgentAvatar name={tx.agent} />
-                        <span className="ml-2">{tx.agent}</span>
-                    </DetailRow>
-                    {tx.agentEmail && (
-                        <DetailRow label="Email">
-                            <span className="truncate max-w-[240px]">{tx.agentEmail}</span>
-                        </DetailRow>
-                    )}
-                    {tx.agentPhone && <DetailRow label="Phone">{tx.agentPhone}</DetailRow>}
-                    <DetailRow label="Customer">{tx.customer}</DetailRow>
-                    {tx.customerEmail && tx.customerEmail !== tx.customer && (
-                        <DetailRow label="Customer email">
-                            <span className="truncate max-w-[220px]">{tx.customerEmail}</span>
-                        </DetailRow>
-                    )}
-                    {tx.customerPhone && <DetailRow label="Customer phone">{tx.customerPhone}</DetailRow>}
-                </DrawerSection>
-
-                <DrawerSection title="Timeline">
-                    <ol className="space-y-0">
-                        {steps.map((step, i) => (
-                            <li key={step.title} className="relative flex gap-3 pb-5 last:pb-0">
-                                {i < steps.length - 1 && <span className="absolute left-[11px] top-6 bottom-0 w-px bg-slate-200" />}
-                                <span
-                                    className={`relative z-10 h-6 w-6 shrink-0 rounded-full flex items-center justify-center text-white ${step.state === 'done' ? 'bg-green-500' : step.state === 'pending' ? 'bg-amber-500' : 'bg-red-500'
-                                        }`}
-                                >
-                                    {step.state === 'done' ? (
-                                        <Check className="w-3.5 h-3.5" />
-                                    ) : step.state === 'pending' ? (
-                                        <Clock className="w-3.5 h-3.5" />
-                                    ) : (
-                                        <X className="w-3.5 h-3.5" />
-                                    )}
-                                </span>
-                                <div className="min-w-0">
-                                    <p className="text-sm font-semibold text-slate-900">{step.title}</p>
-                                    <p className="text-xs text-slate-500 mt-0.5">{step.meta}</p>
-                                </div>
-                            </li>
-                        ))}
-                    </ol>
-                </DrawerSection>
-            </div>
-
-            {/* Footer */}
-            <div className="p-4 border-t border-slate-200 grid grid-cols-2 gap-3">
-                <button
-                    type="button"
-                    onClick={onDispute}
-                    className="inline-flex items-center justify-center gap-2 h-10 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                    <AlertTriangle className="w-4 h-4" />
-                    Raise dispute
-                </button>
-                <button
-                    type="button"
-                    onClick={onDownload}
-                    className="inline-flex items-center justify-center gap-2 h-10 rounded-lg bg-[#0b1230] text-sm font-semibold text-white hover:bg-[#1a2352]"
-                >
-                    <Download className="w-4 h-4" />
-                    Download receipt
-                </button>
-            </div>
-        </>
-    );
-};
 
 // Store user in localStorage for persistence
 function persistUser(user: unknown) {

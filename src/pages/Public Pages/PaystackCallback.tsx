@@ -3,7 +3,7 @@ import { usePaymentVerification } from '../../hooks/usePaymentVerification';
 import { CallbackLayout } from '../../components/shared/CallbackLayout';
 import { VerificationStatus } from '../../components/shared/VerificationStatus';
 // import { useEffect, useCallback } from 'react';
-// import { useAuth } from '../../context/AuthContext';
+import { useAuth, getHomeRoute  } from '../../context/AuthContext';
 // import axios from 'axios';
 // import { getUserDetails, getUserWallet } from '../../services';
 // import { useNavigate } from 'react-router-dom';
@@ -12,7 +12,11 @@ import { VerificationStatus } from '../../components/shared/VerificationStatus';
 
 // const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
+
 const PaystackCallback: React.FC = () => {
+  const { user } = useAuth();
+  const redirectPath = user ? getHomeRoute(user) : '/login';
+  
   const {
     status,
     errorMessage,
@@ -21,7 +25,7 @@ const PaystackCallback: React.FC = () => {
     isFailed,
     handleProceed,
     handleRetry,
-  } = usePaymentVerification('/parent');
+  } = usePaymentVerification(redirectPath);
   // const authContext = useAuth();
   // const token = authContext?.token;
   // const authToken = token || localStorage.getItem('token');

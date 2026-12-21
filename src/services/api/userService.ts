@@ -222,7 +222,7 @@ export const getStoreCountBySchoolId = async (schoolId: string, status?: string)
 
 // Reset password for store/account
 export const resetStorePassword = async (email: string): Promise<{ message: string }> => {
-  const response = await apiClient.post<{ message: string }>('/api/users/resetpassword', { email });
+  const response = await apiClient.post<{ message: string }>('/api/users/forgotpassword', { email });
   return response.data;
 };
 
@@ -287,7 +287,7 @@ export const getNotifications = async (): Promise<NotificationsResponse> => {
 // Mark notification as read
 export const getmarkNotification = async (notificationId: string): Promise<{ message: string }> => {
   const response = await apiClient.put<{ message: string }>(
-    `/api/notifications/markasread/${notificationId}`
+    `/api/notification/read/${notificationId}`
   );
   return response.data;
 };
@@ -1064,11 +1064,18 @@ export const updateNotificationPreferences = async (
 //Service to fetch all users (Admin/Management)
 
 export const getAllUsers = async (): Promise<UserData[]> => {
-  const response = await apiClient.get('/api/users/getallUsers');
+  const fetchPage = (page: number) =>
+    apiClient.get('/api/users/getallUsers', { params: { page, limit: 50 } });
 
-  // We extract the array from response.data.data
-  // and tell TypeScript it matches our UserData array.
-  return (response.data.data || []) as UserData[];
+  const first = await fetchPage(1);
+  const totalPages: number = first.data.pagination?.totalPages ?? 1;
+
+  // Fetch pages 2..totalPages in parallel
+  const rest = await Promise.all(
+    Array.from({ length: totalPages - 1 }, (_, i) => fetchPage(i + 2))
+  );
+
+  return [first, ...rest].flatMap((res) => (res.data.data || []) as UserData[]);
 };
 
 const extractUserList = (payload: unknown): UserData[] => {
@@ -1186,16 +1193,16 @@ export const getFeeReport = async (params: FeeReportParams = {}): Promise<FeeRep
 // Service to fetch dashboard data for admin overview
 
 export const getAdminDashboardData = async () => {
-  const [walletRes, chargesRes, usersRes] = await Promise.all([
+  const [walletRes, chargesRes, allUsers] = await Promise.all([
     apiClient.get('/api/wallet/getChargesWallets'),
     apiClient.get('/api/charge/getAllCharges'),
-    apiClient.get('/api/users/getallUsers')
+    getAllUsers()
   ]);
 
   return {
     wallets: walletRes.data,
     charges: chargesRes.data,
-    users: usersRes.data
+    users: { data: allUsers }
   };
 };
 
@@ -1364,9 +1371,20 @@ const extractList = <T>(body: unknown): T[] => {
   return [];
 };
 
-export const getDidNumbers = async (): Promise<DidNumber[]> => {
-  const { data } = await apiClient.get('/api/did/store/numbers');
-  return extractList<DidNumber>(data);
+export const getDidNumbers = async (page = 1, limit = 10) => {
+  const { data } = await apiClient.get('/api/did/store/numbers', {
+    params: { page, limit },
+  });
+
+  return {
+    data: extractList<DidNumber>(data),
+    pagination: data.pagination as {
+      page: number;
+      limit: number;
+      total: number;
+      totalPages: number;
+    },
+  };
 };
 
 export const getDidNumberById = async (id: string): Promise<DidNumber> => {

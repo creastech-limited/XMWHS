@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Landmark,
   Edit,
@@ -10,8 +10,10 @@ import {
   Search,
   ChevronDown,
   Info,
+  Clock,
+  Check,
 } from 'lucide-react';
-import { getBanks } from '../../services';
+import { getBanks, getUserTransactions } from '../../services';
 import type { Bank, WithdrawalValidation } from '../../types';
 
 // Define types
@@ -27,9 +29,6 @@ interface User {
   withdrawalAccountName?: string;
 }
 
-
-
-
 interface SnackbarState {
   open: boolean;
   message: string;
@@ -37,6 +36,59 @@ interface SnackbarState {
 }
 
 const steps = ['Select Bank', 'Account Details', 'Verify OTP'];
+
+type WithdrawalStatus = 'processing' | 'paid' | 'failed';
+
+interface WithdrawalRecord {
+  id: string;
+  amount: number;
+  status: WithdrawalStatus;
+  createdAt: Date;
+  receiverAccount: string;
+  receiverBank: string;
+}
+
+const RECENT_LIMIT = 3;
+
+const naira = (n: number) =>
+  `₦${n.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const maskAccount = (acct: string) =>
+  acct && acct.length >= 6 ? `${acct.slice(0, 4)} · ··${acct.slice(-2)}` : acct || '—';
+
+const relativeTime = (d: Date): string => {
+  const mins = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24 && d.toDateString() === new Date().toDateString()) return `${hrs}h ago`;
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+};
+
+const mapStatus = (raw: unknown): WithdrawalStatus => {
+  const s = typeof raw === 'string' ? raw.toLowerCase() : '';
+  if (s.includes('pending') || s.includes('processing')) return 'processing';
+  if (s.includes('fail') || s.includes('cancel') || s.includes('reject')) return 'failed';
+  return 'paid';
+};
+
+// Treat a transaction as a debit if any of these fields says so
+const isDebit = (t: Record<string, unknown>) =>
+  [t.type, t.transactionType, t.direction].some((v) =>
+    String(v ?? '').toLowerCase().includes('debit')
+  );
+
+const STATUS_STYLES: Record<
+  WithdrawalStatus,
+  { label: string; icon: React.ReactNode; tile: string; text: string }
+> = {
+  processing: { label: 'PROCESSING', icon: <Clock size={16} />, tile: 'bg-amber-100 text-amber-600', text: 'text-amber-600' },
+  paid: { label: 'PAID', icon: <Check size={16} />, tile: 'bg-green-50 text-green-600', text: 'text-green-600' },
+  failed: { label: 'FAILED', icon: <X size={16} />, tile: 'bg-red-50 text-red-500', text: 'text-red-500' },
+};
 
 const WithdrawalPage: React.FC = () => {
   // ============================================================
@@ -79,6 +131,9 @@ const WithdrawalPage: React.FC = () => {
   const [showPinModal, setShowPinModal] = useState<boolean>(false);
   const [userHasPin, setUserHasPin] = useState<boolean>(false);
   const [withdrawalValidation, setWithdrawalValidation] = useState<WithdrawalValidation | null>(null);
+
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
+  const [withdrawalsLoading, setWithdrawalsLoading] = useState<boolean>(true);
   // Searchable bank dropdown states
   const [bankSearchQuery, setBankSearchQuery] = useState<string>('');
   const [filteredBanks, setFilteredBanks] = useState<Bank[]>([]);
@@ -591,6 +646,49 @@ const WithdrawalPage: React.FC = () => {
     }
   };
 
+  const fetchWithdrawals = useCallback(async () => {
+    try {
+      const data = (await getUserTransactions()) as unknown as
+        | { transactions?: unknown[]; data?: unknown }
+        | unknown[];
+
+      let list: unknown[] = [];
+      if (Array.isArray(data)) list = data;
+      else if (data?.transactions) list = data.transactions;
+      else if (data?.data) list = Array.isArray(data.data) ? data.data : [data.data];
+
+      const records: WithdrawalRecord[] = list
+        .map((item) => item as Record<string, unknown> & { metadata?: Record<string, unknown> })
+        .filter(isDebit)
+        .map((t, i) => ({
+          id: String(t._id || t.id || `W${i}`),
+          amount: Math.abs(Number(t.amount) || 0),
+          status: mapStatus(t.status),
+          createdAt: new Date(String(t.createdAt || t.date || Date.now())),
+          receiverAccount: String(t.metadata?.receiverAccount ?? ''),
+          receiverBank: String(t.metadata?.receiverBank ?? ''),
+        }))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, RECENT_LIMIT);
+
+      setWithdrawals(records);
+    } catch (error) {
+      console.error('Error fetching withdrawals:', error);
+      setWithdrawals([]);
+    } finally {
+      setWithdrawalsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchWithdrawals();
+  }, [fetchWithdrawals]);
+
+  const bankNameFor = (codeOrName: string) =>
+    banks.find((b) => b.code === codeOrName)?.name ||
+    (/^\d+$/.test(codeOrName) ? confirmedBank : codeOrName) ||
+    confirmedBank;
+
   return (
     <>
       <main className="flex-grow p-4 md:p-8 md:ml-64 overflow-x-auto">
@@ -761,6 +859,49 @@ const WithdrawalPage: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* Recent Withdrawals */}
+          <div className="md:col-span-12">
+            <div className="bg-white rounded-xl border border-slate-100 shadow-sm">
+              <div className="p-5 pb-3">
+                <h2 className="font-bold text-slate-900">Recent withdrawals</h2>
+                <p className="text-xs text-slate-400">Most recent</p>
+              </div>
+
+              {withdrawalsLoading ? (
+                <div className="flex justify-center py-10">
+                  <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                </div>
+              ) : withdrawals.length === 0 ? (
+                <p className="px-5 py-10 text-sm text-center text-slate-500 border-t border-slate-100">
+                  No withdrawals yet. Your payouts will show up here.
+                </p>
+              ) : (
+                <ul>
+                  {withdrawals.map((w) => {
+                    const st = STATUS_STYLES[w.status];
+                    return (
+                      <li key={w.id} className="flex items-center gap-3 px-5 py-3.5 border-t border-slate-100">
+                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${st.tile}`}>
+                          {st.icon}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-bold text-slate-900">{naira(w.amount)}</p>
+                          <p className="text-xs text-slate-400 truncate">
+                            {bankNameFor(w.receiverBank)} · {maskAccount(w.receiverAccount)}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className={`text-[11px] font-bold ${st.text}`}>{st.label}</p>
+                          <p className="text-xs text-slate-400">{relativeTime(w.createdAt)}</p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
 
           {/* Withdrawal Tips Section */}
           <div className="md:col-span-12">

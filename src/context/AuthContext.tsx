@@ -88,7 +88,7 @@ const getRoleKey = (u: User): string => {
   return u.role;
 };
 
-const getHomeRoute = (u: User): string => {
+export const getHomeRoute = (u: User): string => {
   const key = getRoleKey(u);
   if (key === 'didagent') return '/did-agent/dashboard';
   return ROLE_ROUTES[key] || '/';
@@ -149,6 +149,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     (userData: User, jwt: string) => {
       localStorage.setItem('user', JSON.stringify(userData));
       localStorage.setItem('token', jwt);
+      localStorage.setItem('lastActivity', String(Date.now()));
       setUser(userData);
       setToken(jwt);
       // Redirect to the right home route after login

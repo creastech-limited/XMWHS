@@ -74,6 +74,7 @@ const StudentPage: React.FC = () => {
     handleExport,
     handleSetPin,
     handleUpdatePin,
+    fetchStudents,
     // Snackbar
     snackbar,
     setSnackbar,
@@ -82,9 +83,10 @@ const StudentPage: React.FC = () => {
   // Add-student drawer
   const [isAddOpen, setIsAddOpen] = React.useState(false);
 
-  const handleStudentAdded = () => {
+  const handleStudentAdded = async () => {
     setIsAddOpen(false);
     setSnackbar({ open: true, message: 'Student added successfully', severity: 'success' });
+    await fetchStudents();
     // TODO: call your "reload students" function here so the new student
     // shows up in the table (use whatever useStudentManagement exposes).
   };
