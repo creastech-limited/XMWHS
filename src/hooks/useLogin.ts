@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { login as apiLogin } from '../services';
 import { useAuth } from '../context/AuthContext';
@@ -19,6 +20,16 @@ interface LoginFormErrors {
 
 const MOBILE_ONLY_ROLES = ['security', 'agent', 'parent', 'student'];
 
+// The token itself says whether the password must be changed
+const mustChangePassword = (token: string): boolean => {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload)).pwdChange === true;
+  } catch {
+    return false;
+  }
+};
+
 const getErrorMessage = (error: unknown): string => {
   if (axios.isAxiosError(error)) {
     const serverMessage = error.response?.data?.message || error.response?.data?.error;
@@ -33,6 +44,7 @@ const getErrorMessage = (error: unknown): string => {
 
 export const useLogin = () => {
   const { login } = useAuth();
+  const navigate = useNavigate();
 
   const [formData, setFormData] = useState<LoginFormData>({
     email: '',
@@ -76,6 +88,14 @@ export const useLogin = () => {
   };
 
   const completeLogin = (data: LoginResponse) => {
+    // Don't call login() yet: this token is rejected everywhere else
+    if (mustChangePassword(data.accessToken)) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      navigate('/change-password', { state: { token: data.accessToken } });
+      return;
+    }
+
     const role = String(data.user?.role ?? '').toLowerCase();
 
     // Mobile-only roles get the download modal, except DID agents,

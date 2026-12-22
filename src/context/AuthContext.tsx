@@ -23,7 +23,7 @@ const ROLE_ROUTES: Record<string, string> = {
   security: '/security',
   store: '/store',
   agent: '/agent',
-  admin: '/admin',
+  superadmin: '/admin',
 };
 
 const ROLE_SPECIFIC_ROUTES: Record<string, string[]> = {
@@ -79,6 +79,7 @@ const ROLE_SPECIFIC_ROUTES: Record<string, string[]> = {
   ],
   didagent: ['/did-agent'],
   admin: ['/admin', '/admin/disputes'],
+  superadmin: ['/admin', '/admin/disputes'],
 };
 
 // A DID agent is its own "role" for routing purposes
@@ -104,6 +105,7 @@ const isPublicPath = (pathname: string): boolean => {
   const publicPaths = [
     '/login',
     '/signup',
+     '/change-password',
     '/schoolsignup',
     '/attendance/security/new',
     '/forgot-password',

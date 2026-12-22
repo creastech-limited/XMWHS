@@ -79,6 +79,7 @@ import DidAgentTransactionPage from './pages/DidAgent/DidAgentTransactionPage.js
 import { DIDStoreRoute } from './components/shared/DIDStoreRoute.js';
 import AggregatorsPage from './pages/Admin/Aggregates.js';
 import { SessionTimeoutModal } from './components/shared/SessionTimeoutModal.js';
+import ChangePasswordPage from './pages/Public Pages/ChangePasswordPage.js';
 
 
 function App() {
@@ -107,6 +108,7 @@ function App() {
             <Route path="/stores/new" element={<StoreRegistrationForm />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
+            <Route path="/change-password" element={<ChangePasswordPage />} />
 
             {/* School Routes */}
             <Route element={<SchoolLayout />}>
