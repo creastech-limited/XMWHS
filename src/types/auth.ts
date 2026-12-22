@@ -17,6 +17,7 @@ export interface LoginRequest {
   email: string;
   password: string;
   rememberMe?: boolean;
+  code?: string;
 }
 
 export interface LoginResponse {
@@ -30,6 +31,7 @@ export interface LoginResponse {
   };
   accessToken: string;
   message?: string;
+  stepUpRequired?: boolean;
 }
 
 export interface ForgotPasswordRequest {

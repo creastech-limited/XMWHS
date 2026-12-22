@@ -8,6 +8,7 @@ import { ErrorAlert } from '../../components/shared/ErrorAlert';
 import { DownloadAppModal } from '../../components/shared/DownloadAppModal';
 import logo from '/xpay.jpeg';
 import bgImage from '../bg.jpeg';
+import { OtpModal } from '../../components/OtpModal';
 
 const LoginPage: React.FC = () => {
   const {
@@ -20,7 +21,12 @@ const LoginPage: React.FC = () => {
     showDownloadModal,
     setShowDownloadModal,
     handleChange,
-    handleSubmit
+    handleSubmit,
+    showOtpModal, 
+    otpError, 
+    verifyOtp, 
+    resendOtp, 
+    closeOtpModal,
   } = useLogin();
 
   return (
@@ -121,6 +127,16 @@ const LoginPage: React.FC = () => {
       <DownloadAppModal
         open={showDownloadModal}
         onClose={() => setShowDownloadModal(false)}
+      />
+
+      <OtpModal
+        open={showOtpModal}
+        email={formData.email}
+        error={otpError}
+        isLoading={isLoading}
+        onVerify={verifyOtp}
+        onResend={resendOtp}
+        onClose={closeOtpModal}
       />
     </div>
   );

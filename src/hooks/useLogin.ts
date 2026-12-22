@@ -1,9 +1,8 @@
 import { useState } from 'react';
-// import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import { login as apiLogin } from '../services';
 import { useAuth } from '../context/AuthContext';
-import axios from 'axios';
-import type { LoginRequest } from '../types/auth';
+import type { LoginRequest, LoginResponse } from '../types/auth';
 import type { User } from '../types/user';
 import { isDidAgent } from '../utils/didAgent';
 
@@ -20,140 +19,117 @@ interface LoginFormErrors {
 
 const MOBILE_ONLY_ROLES = ['security', 'agent', 'parent', 'student'];
 
-export const useLogin = () => {
-  // const navigate = useNavigate();
-  const authContext = useAuth();
-
-  if (!authContext) {
-    throw new Error('AuthContext is undefined. Ensure you are using AuthProvider.');
+const getErrorMessage = (error: unknown): string => {
+  if (axios.isAxiosError(error)) {
+    const serverMessage = error.response?.data?.message || error.response?.data?.error;
+    const status = error.response?.status;
+    if (status === 423) return serverMessage || 'Login is locked. Try again in an hour.';
+    if (status === 429) return serverMessage || 'Too many code attempts. Try again in 15 minutes.';
+    return serverMessage || error.message;
   }
+  if (error instanceof Error) return error.message;
+  return 'An error occurred. Please try again later.';
+};
 
-  const { login } = authContext;
+export const useLogin = () => {
+  const { login } = useAuth();
 
   const [formData, setFormData] = useState<LoginFormData>({
     email: '',
     password: '',
     rememberMe: false
   });
-
-  const [errors, setErrors] = useState<LoginFormErrors>({
-    email: '',
-    password: ''
-  });
-
+  const [errors, setErrors] = useState<LoginFormErrors>({ email: '', password: '' });
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [otpError, setOtpError] = useState('');
 
   const validateForm = (): boolean => {
-    let isValid = true;
     const newErrors = { email: '', password: '' };
 
-    // Email validation
     if (!formData.email) {
       newErrors.email = 'Email is required';
-      isValid = false;
     } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
       newErrors.email = 'Please enter a valid email address';
-      isValid = false;
     }
 
-    // Password validation
     if (!formData.password) {
       newErrors.password = 'Password is required';
-      isValid = false;
     } else if (formData.password.length < 6) {
       newErrors.password = 'Password must be at least 6 characters';
-      isValid = false;
     }
 
     setErrors(newErrors);
-    return isValid;
+    return !newErrors.email && !newErrors.password;
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: type === 'checkbox' ? checked : value
-    }));
+    setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
 
-    // Clear error when user starts typing
     if (errors[name as keyof LoginFormErrors]) {
-      setErrors(prev => ({
-        ...prev,
-        [name]: ''
-      }));
+      setErrors(prev => ({ ...prev, [name]: '' }));
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const completeLogin = (data: LoginResponse) => {
+    const role = String(data.user?.role ?? '').toLowerCase();
 
-    if (!validateForm()) {
+    // Mobile-only roles get the download modal, except DID agents,
+    // who use the web portal.
+    if (MOBILE_ONLY_ROLES.includes(role) && !isDidAgent(data.user)) {
+      setShowDownloadModal(true);
       return;
     }
 
+    // login() redirects to the right home route itself (see AuthContext)
+    login(data.user as User, data.accessToken);
+  };
+
+  // Without a code: password step (also used to resend).
+  // With a code: verification step.
+  const submitLogin = async (code?: string) => {
+    const setError = code || showOtpModal ? setOtpError : setErrorMessage;
     setIsLoading(true);
-    setErrorMessage('');
+    setError('');
 
     try {
       const credentials: LoginRequest = {
         email: formData.email,
         password: formData.password,
-        rememberMe: formData.rememberMe
+        rememberMe: formData.rememberMe,
+        ...(code && { code })
       };
 
       const data = await apiLogin(credentials);
 
-      const role = String(data.user?.role ?? '').toLowerCase();
-
-      // Mobile-only roles get the download modal, except DID agents,
-      // who use the web portal.
-      if (MOBILE_ONLY_ROLES.includes(role) && !isDidAgent(data.user)) {
-        setShowDownloadModal(true);
+      // 202 is a "success" status, so check this before using data.user
+      if (data.stepUpRequired) {
+        setShowOtpModal(true);
         return;
       }
 
-      // localStorage.setItem('token', data.accessToken);
-      // const savedToken = localStorage.getItem('token');
-      // // const datatoken = data.accessToken;
-      // // console.log("datatoken", datatoken);
-      // // console.log("savedToken", savedToken);
-
-      // if (savedToken !== data.accessToken) {
-      //   localStorage.removeItem('token');
-      //   localStorage.removeItem('user');
-      //   alert('You want to hack me? You can do better');
-      //   // window.location.href = '/login';
-      //   return;
-      // }
-
-      // login() redirects to the right home route itself (see AuthContext)
-      login(data.user as User, data.accessToken);
-
-      // const data = await apiLogin(credentials);
-      // login(data.user as User, data.accessToken);
-      // navigate('/dashboard'); // Or redirect to appropriate dashboard
-
+      setShowOtpModal(false);
+      completeLogin(data);
     } catch (error: unknown) {
       console.error('Login error:', error);
-
-      let message = 'An error occurred. Please try again later.';
-
-      if (axios.isAxiosError(error)) {
-        message = error.response?.data?.message ||
-          error.response?.data?.error ||
-          error.message;
-      } else if (error instanceof Error) {
-        message = error.message;
-      }
-
-      setErrorMessage(message);
+      setError(getErrorMessage(error));
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (validateForm()) await submitLogin();
+  };
+
+  const closeOtpModal = () => {
+    setShowOtpModal(false);
+    setOtpError('');
   };
 
   return {
@@ -165,9 +141,12 @@ export const useLogin = () => {
     setShowPassword,
     showDownloadModal,
     setShowDownloadModal,
+    showOtpModal,
+    otpError,
+    verifyOtp: (code: string) => submitLogin(code),
+    resendOtp: () => submitLogin(),
+    closeOtpModal,
     handleChange,
     handleSubmit
   };
 };
-
-// "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjY4NTExZTViNDgwMTljMmNhM2E2MDBkZiIsImVtYWlsIjoidGVlYWdlbnQxQHlvcG1haWwuY29tIiwiZmlyc3ROYW1lIjoidGVlIiwibGFzdE5hbWUiOiJhZ2VudDEiLCJpYXQiOjE3OTYzODQ2MTMsImV4cCI6MTc5NjM4NzAxM30.RfnFpFNwXurfuVg8Lnr3XK8ZjyqF44OAI7OBqV4QLWo",
