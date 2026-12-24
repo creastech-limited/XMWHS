@@ -38,6 +38,7 @@ const SignUpPage: React.FC = () => {
 
   const roleOptions = [
     { value: 'parent', label: 'Parent' },
+    { value: 'admin', label: 'Admin' },
     // Add more roles as needed
   ];
 
@@ -134,7 +135,7 @@ const SignUpPage: React.FC = () => {
               options={roleOptions}
               error={errors.role}
               icon={<School size={18} />}
-              disabled={true}
+              // disabled={true}
             />
 
             {/* Password */}

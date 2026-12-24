@@ -211,6 +211,7 @@ interface SecretInputProps {
 
 interface SettingsPanelProps {
   showAcademicCalendar?: boolean;
+  showBrandStore?: boolean;
 }
 
 /** Password / PIN input with a show-hide button. When `numeric`, only 4 digits are allowed. */
@@ -242,7 +243,7 @@ const SecretInput = ({ value, onChange, show, onToggle, placeholder, numeric, di
 /*  Main component                                                             */
 /* -------------------------------------------------------------------------- */
 
-const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => {
+const SettingsPanel = ({ showAcademicCalendar = true, showBrandStore = true }: SettingsPanelProps) => {
   const authContext = useAuth();
   const token = authContext?.token;
   const {
@@ -257,7 +258,7 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
   } = useSchoolTheme();
 
   const [user, setUser] = useState<UserData | null>(null);
-  const [activeTab, setActiveTab] = useState(0);
+  const [activeTab, setActiveTab] = useState('Profile');
   const [isLoading, setIsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -271,9 +272,11 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
   const [showPin, setShowPin] = useState({ current: false, new: false, confirm: false, modal: false });
   const [otpValue, setOtpValue] = useState('');
 
-  const visibleTabs = TABS.filter(
-    (tab) => showAcademicCalendar || tab.label !== 'Academic Calendar',
-  );
+  const visibleTabs = TABS.filter((tab) => {
+    if (tab.label === 'Academic Calendar') return showAcademicCalendar;
+    if (tab.label === 'Brand & Store') return showBrandStore;
+    return true;
+  });
 
   const [snackbar, setSnackbar] = useState({
     open: false,
@@ -666,16 +669,16 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
           aria-label="Settings sections"
           className="bg-white border border-slate-200 rounded-2xl p-2 flex lg:flex-col gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {visibleTabs.map((tab, index) => (
+          {visibleTabs.map((tab) => (          // remove `index`
             <button
               key={tab.label}
               type="button"
-              aria-current={activeTab === index ? 'page' : undefined}
+              aria-current={activeTab === tab.label ? 'page' : undefined}
               onClick={(e) => {
-                setActiveTab(index);
+                setActiveTab(tab.label);
                 e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
               }}
-              className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3.5 h-10 rounded-lg text-sm font-semibold text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0b1230] focus-visible:ring-offset-1 ${activeTab === index
+              className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3.5 h-10 rounded-lg text-sm font-semibold text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0b1230] focus-visible:ring-offset-1 ${activeTab === tab.label
                 ? 'bg-[#0b1230] text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
@@ -689,7 +692,7 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
         {/* Content */}
         <div className="min-w-0">
           {/* ------------------------------ Profile ------------------------------ */}
-          {activeTab === 0 && (
+          {activeTab === 'Profile' && (
             <SectionCard
               title="Your profile"
               description="How you appear in Xpay. Visible to your agents and your school."
@@ -848,7 +851,7 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
           )}
 
           {/* ------------------------------ Security ----------------------------- */}
-          {activeTab === 1 && (
+          {activeTab === 'Security' && (
             <SectionCard title="Security" description="Manage your password and transaction PIN.">
               {/* Password */}
               <div>
@@ -1030,7 +1033,7 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
           )}
 
           {/* --------------------------- Notifications --------------------------- */}
-          {activeTab === 2 && (
+          {activeTab === 'Notifications' && (
             <SectionCard
               title="Notifications"
               description="Choose how you want to hear from us."
@@ -1066,7 +1069,7 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
           )}
 
           {/* ----------------------------- Brand & Store ------------------------- */}
-          {activeTab === 3 && (
+          {activeTab === 'Brand & Store' && showBrandStore && (
             <SectionCard
               title="Brand & store"
               description="Your school's primary and secondary colors. They style your dashboard, cards, and branding."
@@ -1212,7 +1215,7 @@ const SettingsPanel = ( { showAcademicCalendar = true }: SettingsPanelProps) => 
           )}
 
           {/* ------------------------- Academic Calendar ------------------------- */}
-          {activeTab === 4 && showAcademicCalendar && (
+          {activeTab === 'Academic Calendar' && showAcademicCalendar && (
             <SectionCard
               title="Academic calendar"
               description="Set the key dates for the current session and control how parents are notified and how students are promoted."

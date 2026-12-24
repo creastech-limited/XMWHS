@@ -1,51 +1,28 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeftRight,
-  Search,
-  Download,
-  Calendar,
-  CheckCircle,
-  Clock,
-  XCircle,
-  User,
-  Building2,
-  Store as StoreIcon,
-  Shield,
-  GraduationCap,
-  Users,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  RefreshCw,
-  Copy,
-  Printer,
+  ArrowLeftRight, Search, Download, Calendar, CheckCircle, Clock, XCircle, User, Building2,
+  Store as StoreIcon, Shield, GraduationCap, Users, ChevronLeft, ChevronRight, Eye,
+  RefreshCw, RotateCcw, Copy, Printer,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import AdminSidebar from '../../components/Adminsidebar';
 import AdminHeader from '../../components/AdminHeader';
 import {
-  getAdminTransactionsPage,
-  getAllUsers,
-  getAllParents,
-  getAllStudents,
-  getAllSchools,
-  getStoresInSchoolByAdmin,
-  getStudentsInSchoolByAdmin,
-  extractStudentName,
-  extractStudentEmail
+  getAdminTransactionsPage, getAllUsers, getAllParents, getAllStudents, getAllSchools,
+  getStoresInSchoolByAdmin, getStudentsInSchoolByAdmin, extractStudentName, extractStudentEmail,
 } from '../../services';
 import type { Transaction, UserData, Store } from '../../types/user';
 import type { Kid, SchoolsResponse, StudentsInSchoolResponse } from '../../types/student';
 
 type RoleTab = 'all' | 'student' | 'school' | 'parent' | 'agent' | 'store';
+type Rec = Record<string, unknown>;
 
 interface EnrichedTransaction extends Transaction {
   userRole?: string;
   userName?: string;
   userEmail?: string;
   displayDate?: string;
-  displayAmount?: number;
 }
 
 interface PaginationMeta {
@@ -67,1288 +44,704 @@ interface Lookups {
   storeByName: Map<string, Store>;
 }
 
-const formatCurrency = (amount?: number) => {
-  return new Intl.NumberFormat('en-NG', {
-    style: 'currency',
-    currency: 'NGN',
-    minimumFractionDigits: 2,
-  }).format(amount || 0);
+/* ------------------------------- Helpers ------------------------------- */
+
+const formatCurrency = (amount?: number) =>
+  new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(amount || 0);
+
+const formatDate = (value?: string) =>
+  value
+    ? new Date(value).toLocaleString('en-NG', {
+        year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+      })
+    : 'N/A';
+
+const obj = (value: unknown): Rec | undefined =>
+  value && typeof value === 'object' ? (value as Rec) : undefined;
+
+const firstValue = (...values: unknown[]) => String(values.find(Boolean) || '');
+
+const fullName = (r?: Rec) => (r ? `${r.firstName || ''} ${r.lastName || ''}`.trim() : '');
+
+/** Every value in a transaction (ids, emails, nested objects) as one searchable string. */
+const searchableText = (value: unknown): string =>
+  value && typeof value === 'object'
+    ? Object.values(value).map(searchableText).join(' ')
+    : String(value ?? '').toLowerCase();
+
+const getTxType = (tx: EnrichedTransaction) => {
+  const raw = tx as Rec;
+  return String(tx.transactionType || raw.type || raw.category || 'Transfer');
 };
 
-const formatDate = (dateString?: string) => {
-  if (!dateString) return 'N/A';
-  try {
-    return new Date(dateString).toLocaleString('en-NG', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  } catch {
-    return String(dateString);
-  }
+const getTxDirection = (tx: EnrichedTransaction) =>
+  String(tx.direction || (tx as Rec).category || 'debit').toLowerCase();
+
+const normalizeStatus = (status?: unknown) => {
+  const s = String(status || 'successful').toLowerCase();
+  if (['success', 'successful', 'completed'].includes(s)) return 'successful';
+  if (['failed', 'declined', 'cancelled'].includes(s)) return 'failed';
+  return s;
 };
 
-/**
- * Accepts either the raw paginated API response
- *   { success, message, data|transactions: [...], pagination: {...} }
- * or a plain array (legacy shape) and normalises it.
- */
-const normalizeTransactionsResponse = (
-  res: unknown,
-  requestedPage: number,
-  requestedLimit: number
-): { items: Transaction[]; pagination: PaginationMeta } => {
-  if (Array.isArray(res)) {
-    return {
-      items: res as Transaction[],
-      pagination: {
-        page: requestedPage,
-        limit: requestedLimit,
-        total: res.length,
-        totalPages: 1,
-      },
-    };
-  }
-
-  const r = (res ?? {}) as Record<string, unknown>;
-  const inner = (typeof r.data === 'object' && r.data !== null && !Array.isArray(r.data)
-    ? (r.data as Record<string, unknown>)
-    : undefined);
-
-  const items =
-    (Array.isArray(r.data) ? r.data : undefined) ||
-    (Array.isArray(r.transactions) ? r.transactions : undefined) ||
-    (inner && Array.isArray(inner.transactions) ? inner.transactions : undefined) ||
-    (inner && Array.isArray(inner.data) ? inner.data : undefined) ||
-    [];
-
-  const p = ((r.pagination || inner?.pagination) ?? {}) as Partial<PaginationMeta>;
-  const total = typeof p.total === 'number' ? p.total : items.length;
-  const limit = typeof p.limit === 'number' ? p.limit : requestedLimit;
-
+const normalizeResponse = (res: unknown, page: number, limit: number) => {
+  const r = obj(res) ?? {};
+  const inner = obj(r.data);
+  const items = ([res, r.data, r.transactions, inner?.transactions, inner?.data].find(Array.isArray) ??
+    []) as Transaction[];
+  const p = (r.pagination || inner?.pagination || {}) as Partial<PaginationMeta>;
+  const total = p.total ?? items.length;
+  const size = p.limit ?? limit;
   return {
-    items: items as Transaction[],
+    items,
     pagination: {
-      page: typeof p.page === 'number' ? p.page : requestedPage,
-      limit,
+      page: p.page ?? page,
+      limit: size,
       total,
-      totalPages:
-        typeof p.totalPages === 'number' ? p.totalPages : Math.max(1, Math.ceil(total / (limit || 1))),
+      totalPages: p.totalPages ?? Math.max(1, Math.ceil(total / (size || 1))),
     },
   };
 };
 
-/**
- * Builds the user / student / store lookup maps used to enrich transactions.
- * This is heavy (many requests), so it runs ONCE and is cached by the component.
- * It never throws – individual failures are swallowed so transactions still load.
- */
+const fetchEveryTransaction = async (): Promise<Transaction[]> => {
+  const all: Transaction[] = [];
+  let page = 1;
+  let totalPages = 1;
+  do {
+    const res = await getAdminTransactionsPage({ page, limit: 1000 });
+    const result = normalizeResponse(res, page, 1000);
+    all.push(...result.items);
+    totalPages = result.pagination.totalPages;
+    page++;
+  } while (page <= totalPages);
+  return all;
+};
+
+/* ------------------------------- Lookups ------------------------------- */
+
+/** Heavy (many requests), so the component runs this once and caches it. */
 const buildLookups = async (): Promise<Lookups> => {
-  const [usersData, parentsData, studentsData, schoolsData] = await Promise.all([
+  const [users, parents, students, schools] = await Promise.all([
     getAllUsers().catch(() => [] as UserData[]),
     getAllParents().catch(() => [] as UserData[]),
     getAllStudents().catch(() => [] as Kid[]),
-    getAllSchools().catch(() => ({ data: [], schools: [] } as SchoolsResponse))
+    getAllSchools().catch(() => ({ data: [], schools: [] } as SchoolsResponse)),
   ]);
 
-  const userById = new Map<string, UserData['user']>();
-  const userByEmail = new Map<string, UserData['user']>();
-  const userByWallet = new Map<string, UserData['user']>();
-
-  const indexUser = (usr: UserData['user']) => {
-    if (!usr) return;
-    if (usr._id) userById.set(usr._id, usr);
-    if (usr.email) userByEmail.set(usr.email.toLowerCase(), usr);
-    if (usr.accountNumber) userByWallet.set(usr.accountNumber, usr);
-    if (usr.wallet?.walletId) userByWallet.set(usr.wallet.walletId, usr);
-    const usrAny = usr as unknown as Record<string, unknown>;
-    if (usrAny.storeId) userById.set(String(usrAny.storeId), usr);
-    if (usrAny.id) userById.set(String(usrAny.id), usr);
+  const l: Lookups = {
+    userById: new Map(), userByEmail: new Map(), userByWallet: new Map(),
+    studentById: new Map(), studentByEmail: new Map(), studentByName: new Map(),
+    storeById: new Map(), storeByEmail: new Map(), storeByName: new Map(),
   };
 
-  // getAllUsers returns flat objects (the user IS the root, not nested under .user)
-  // Handle both {user: {...}} wrapped shape and flat {_id, email, name, ...} shape
-  const indexUserData = (u: UserData) => {
-    if (u.user) {
-      indexUser(u.user);
-    } else {
-      const flat = u as unknown as UserData['user'];
-      if (flat && (flat._id || flat.email)) {
-        indexUser(flat);
-      }
-    }
+  const indexUser = (user: UserData['user']) => {
+    if (!user) return;
+    const u = user as unknown as Rec;
+    [user._id, u.id, u.storeId].forEach((id) => id && l.userById.set(String(id), user));
+    [user.accountNumber, user.wallet?.walletId].forEach((n) => n && l.userByWallet.set(n, user));
+    if (user.email) l.userByEmail.set(user.email.toLowerCase(), user);
   };
-
-  usersData.forEach(indexUserData);
-  parentsData.forEach((u) => indexUser(u.user));
-
-  const studentById = new Map<string, Kid>();
-  const studentByEmail = new Map<string, Kid>();
-  const studentByName = new Map<string, Kid>();
-
-  const GENERIC_NAMES = new Set(['unknown student', 'unknown', 'unnamed', 'unnamed student', '']);
 
   const indexKid = (kid: Kid) => {
-    const kidAny = kid as unknown as Record<string, unknown>;
-    if (kid._id) studentById.set(kid._id, kid);
-    if (kid.student_id && kid.student_id !== kid._id) studentById.set(kid.student_id, kid);
-    if (kid.id && kid.id !== kid._id && kid.id !== kid.student_id) studentById.set(kid.id, kid);
-    if (kidAny.studentId && typeof kidAny.studentId === 'string') studentById.set(kidAny.studentId as string, kid);
-    if (kidAny.admissionNumber && typeof kidAny.admissionNumber === 'string') studentById.set(kidAny.admissionNumber as string, kid);
-    if (kid.email) studentByEmail.set(kid.email.toLowerCase(), kid);
-    if (kid.name && !GENERIC_NAMES.has(kid.name.toLowerCase().trim())) {
-      studentByName.set(kid.name.toLowerCase().trim(), kid);
-    }
-    const fullNameStr = typeof kidAny.fullName === 'string' ? kidAny.fullName : '';
-    if (fullNameStr && !GENERIC_NAMES.has(fullNameStr.toLowerCase().trim())) {
-      studentByName.set(fullNameStr.toLowerCase().trim(), kid);
-    }
+    const k = kid as unknown as Rec;
+    [kid._id, kid.student_id, kid.id, k.studentId, k.admissionNumber].forEach(
+      (id) => id && l.studentById.set(String(id), kid)
+    );
+    if (kid.email) l.studentByEmail.set(kid.email.toLowerCase(), kid);
+    [kid.name, k.fullName].forEach((n) => {
+      const name = String(n || '').toLowerCase().trim();
+      if (name && !['unknown student', 'unknown', 'unnamed', 'unnamed student'].includes(name)) {
+        l.studentByName.set(name, kid);
+      }
+    });
   };
-
-  studentsData.forEach(indexKid);
-
-  const storeById = new Map<string, Store>();
-  const storeByEmail = new Map<string, Store>();
-  const storeByName = new Map<string, Store>();
 
   const indexStore = (store: Store) => {
-    const s = store as unknown as Record<string, unknown>;
-    if (store._id) storeById.set(store._id, store);
-    if (s.id && typeof s.id === 'string') storeById.set(s.id, store);
-    if (s.storeId && typeof s.storeId === 'string') storeById.set(s.storeId, store);
-    if (s.store_id && typeof s.store_id === 'string') storeById.set(s.store_id, store);
-    if (store.email) storeByEmail.set(store.email.toLowerCase(), store);
-    if (s.accountNumber && typeof s.accountNumber === 'string') storeById.set(s.accountNumber, store);
-    if (store.storeName) storeByName.set(store.storeName.toLowerCase().trim(), store);
+    const s = store as unknown as Rec;
+    [store._id, s.id, s.storeId, s.store_id, s.accountNumber].forEach(
+      (id) => id && l.storeById.set(String(id), store)
+    );
+    if (store.email) l.storeByEmail.set(store.email.toLowerCase(), store);
+    if (store.storeName) l.storeByName.set(store.storeName.toLowerCase().trim(), store);
   };
 
-  usersData.forEach((u) => {
-    const usr = u.user || (u as unknown as UserData['user']);
-    if (usr && (usr.role?.toLowerCase() === 'store' || usr.storeName)) {
-      indexStore(usr as unknown as Store);
+  users.forEach((entry) => {
+    // Users may be wrapped ({ user: {...} }) or flat
+    const user = entry.user || (entry as unknown as UserData['user']);
+    indexUser(user);
+    if (user && (user.role?.toLowerCase() === 'store' || user.storeName)) {
+      indexStore(user as unknown as Store);
     }
   });
+  parents.forEach((entry) => indexUser(entry.user));
+  students.forEach(indexKid);
 
-  // Fetch and index stores AND students from each school
-  const schoolList = (schoolsData as SchoolsResponse).data ?? (schoolsData as SchoolsResponse).schools ?? [];
-  if (Array.isArray(schoolList)) {
-    await Promise.allSettled(
-      schoolList.map(async (school) => {
-        const schoolId = school.schoolId || school.school_id || school._id;
-        if (!schoolId) return;
-        try {
-          const [stores, studentsRes] = await Promise.all([
-            getStoresInSchoolByAdmin(schoolId).catch(() => [] as Store[]),
-            getStudentsInSchoolByAdmin(schoolId).catch(() => ({ data: [] } as StudentsInSchoolResponse))
-          ]);
+  const schoolList = (schools as SchoolsResponse).data ?? (schools as SchoolsResponse).schools ?? [];
+  await Promise.allSettled(
+    (Array.isArray(schoolList) ? schoolList : []).map(async (school) => {
+      const schoolId = school.schoolId || school.school_id || school._id;
+      if (!schoolId) return;
+      const [stores, res] = await Promise.all([
+        getStoresInSchoolByAdmin(schoolId).catch(() => [] as Store[]),
+        getStudentsInSchoolByAdmin(schoolId).catch(() => ({ data: [] } as StudentsInSchoolResponse)),
+      ]);
+      if (Array.isArray(stores)) stores.forEach(indexStore);
 
-          if (Array.isArray(stores)) {
-            stores.forEach(indexStore);
-          }
+      const list = (res as StudentsInSchoolResponse).data ?? (res as StudentsInSchoolResponse).students ?? [];
+      (Array.isArray(list) ? list : []).forEach((st) => {
+        const s = st as unknown as Rec;
+        const name = extractStudentName(s);
+        const email = extractStudentEmail(s);
+        indexKid({
+          id: firstValue(s.studentId, st._id, st.student_id, st.admissionNumber, email),
+          student_id: firstValue(st.student_id, s.studentId, st._id),
+          _id: firstValue(st._id, s.studentId),
+          name,
+          email,
+          isBeneficiary: false,
+          avatar: name?.[0] || 'S',
+        });
+      });
+    })
+  );
 
-          const schoolStudents = (studentsRes as StudentsInSchoolResponse).data ?? (studentsRes as StudentsInSchoolResponse).students ?? [];
-          if (Array.isArray(schoolStudents)) {
-            schoolStudents.forEach((st) => {
-              const s = st as unknown as Record<string, unknown>;
-              const name = extractStudentName(s);
-              const email = extractStudentEmail(s);
-              const kidObj: Kid = {
-                id: String(s.studentId || st._id || st.student_id || st.admissionNumber || email),
-                student_id: String(st.student_id || s.studentId || st._id || ''),
-                _id: String(st._id || s.studentId || ''),
-                name: name,
-                email: email,
-                isBeneficiary: false,
-                avatar: (name && name[0]) || 'S'
-              };
-              indexKid(kidObj);
-            });
-          }
-        } catch {
-          // Ignore individual school fetch errors
-        }
-      })
-    );
-  }
-
-  return { userById, userByEmail, userByWallet, studentById, studentByEmail, studentByName, storeById, storeByEmail, storeByName };
+  return l;
 };
 
-/** Enriches one page of raw transactions using the cached lookups. */
-const enrichTransactions = (txData: Transaction[], lookups: Lookups): EnrichedTransaction[] => {
-  const { userById, userByEmail, userByWallet, studentById, studentByEmail, studentByName, storeById, storeByEmail, storeByName } = lookups;
+/* ------------------------------ Enrichment ----------------------------- */
 
-  return txData.map((tx, idx) => {
-    const rawTx = tx as Record<string, unknown>;
-    const rawAmount = typeof tx.amount === 'number' ? tx.amount : parseFloat(String(tx.amount || 0)) || 0;
+const enrich = (list: Transaction[], l: Lookups): EnrichedTransaction[] =>
+  list.map((tx, index) => {
+    const raw = tx as Rec;
+    const user = obj(raw.user);
+    const student = obj(raw.student);
+    const store = obj(raw.store);
+    const sender = obj(raw.sender);
+    const recipient = obj(raw.recipient);
+    const customer = obj(raw.customer);
+    const wallet = obj(raw.senderWalletId);
+    const receiver = obj(raw.receiverWalletId);
+    const meta = obj(raw.metadata);
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
-    const nestedUser = typeof rawTx.user === 'object' && rawTx.user !== null ? (rawTx.user as Record<string, unknown>) : undefined;
-    const nestedStudent = typeof rawTx.student === 'object' && rawTx.student !== null ? (rawTx.student as Record<string, unknown>) : undefined;
-    const nestedStore = typeof rawTx.store === 'object' && rawTx.store !== null ? (rawTx.store as Record<string, unknown>) : undefined;
-    const nestedSender = typeof rawTx.sender === 'object' && rawTx.sender !== null ? (rawTx.sender as Record<string, unknown>) : undefined;
-    const nestedRecipient = typeof rawTx.recipient === 'object' && rawTx.recipient !== null ? (rawTx.recipient as Record<string, unknown>) : undefined;
-    const nestedCustomer = typeof rawTx.customer === 'object' && rawTx.customer !== null ? (rawTx.customer as Record<string, unknown>) : undefined;
-    const nestedWallet = typeof rawTx.senderWalletId === 'object' && rawTx.senderWalletId !== null ? (rawTx.senderWalletId as Record<string, unknown>) : undefined;
-    const nestedRecvWallet = typeof rawTx.receiverWalletId === 'object' && rawTx.receiverWalletId !== null ? (rawTx.receiverWalletId as Record<string, unknown>) : undefined;
-    const nestedMeta = typeof rawTx.metadata === 'object' && rawTx.metadata !== null ? (rawTx.metadata as Record<string, unknown>) : undefined;
-
-    const candidateId = String(
-      rawTx.userId ||
-      rawTx.studentId ||
-      rawTx.student_id ||
-      rawTx.storeId ||
-      rawTx.store_id ||
-      rawTx.agentId ||
-      rawTx.agent_id ||
-      (typeof rawTx.user === 'string' ? rawTx.user : '') ||
-      (typeof rawTx.customer === 'string' ? rawTx.customer : '') ||
-      (typeof rawTx.senderId === 'string' ? rawTx.senderId : '') ||
-      (typeof rawTx.recipientId === 'string' ? rawTx.recipientId : '') ||
-      (typeof rawTx.receiverId === 'string' ? rawTx.receiverId : '') ||
-      (typeof rawTx.store === 'string' ? rawTx.store : '') ||
-      nestedStudent?.studentId ||
-      nestedStudent?._id ||
-      nestedStudent?.id ||
-      nestedStore?._id ||
-      nestedStore?.id ||
-      nestedStore?.storeId ||
-      nestedUser?._id ||
-      nestedUser?.userId ||
-      nestedCustomer?._id ||
-      nestedSender?._id ||
-      nestedRecipient?._id ||
-      nestedRecipient?.storeId ||
-      ''
+    const id = firstValue(
+      raw.userId, raw.studentId, raw.student_id, raw.storeId, raw.store_id, raw.agentId, raw.agent_id,
+      text(raw.user), text(raw.customer), text(raw.senderId), text(raw.recipientId),
+      text(raw.receiverId), text(raw.store),
+      student?.studentId, student?._id, student?.id, store?._id, store?.id, store?.storeId,
+      user?._id, user?.userId, customer?._id, sender?._id, recipient?._id, recipient?.storeId
     );
-
-    const candidateEmail = String(
-      rawTx.email ||
-      rawTx.userEmail ||
-      rawTx.studentEmail ||
-      rawTx.storeEmail ||
-      rawTx.customerEmail ||
-      rawTx.senderEmail ||
-      rawTx.recipientEmail ||
-      rawTx.receiverEmail ||
-      nestedStudent?.email ||
-      nestedStore?.email ||
-      nestedUser?.email ||
-      nestedCustomer?.email ||
-      nestedSender?.email ||
-      nestedRecipient?.email ||
-      nestedWallet?.email ||
-      nestedRecvWallet?.email ||
-      nestedMeta?.email ||
-      nestedMeta?.customerEmail ||
-      nestedMeta?.studentEmail ||
-      nestedMeta?.storeEmail ||
-      ''
+    const email = firstValue(
+      raw.email, raw.userEmail, raw.studentEmail, raw.storeEmail, raw.customerEmail, raw.senderEmail,
+      raw.recipientEmail, raw.receiverEmail, student?.email, store?.email, user?.email,
+      customer?.email, sender?.email, recipient?.email, wallet?.email, receiver?.email,
+      meta?.email, meta?.customerEmail, meta?.studentEmail, meta?.storeEmail
     ).toLowerCase();
-
-    const candidateWallet = String(
-      (typeof rawTx.senderWalletId === 'string' ? rawTx.senderWalletId : '') ||
-      (typeof rawTx.receiverWalletId === 'string' ? rawTx.receiverWalletId : '') ||
-      rawTx.accountNumber ||
-      rawTx.senderAccountNumber ||
-      rawTx.receiverAccountNumber ||
-      nestedWallet?.walletId ||
-      nestedWallet?.accountNumber ||
-      nestedRecvWallet?.walletId ||
-      nestedRecvWallet?.accountNumber ||
-      ''
+    const walletNo = firstValue(
+      text(raw.senderWalletId), text(raw.receiverWalletId), raw.accountNumber,
+      raw.senderAccountNumber, raw.receiverAccountNumber, wallet?.walletId, wallet?.accountNumber,
+      receiver?.walletId, receiver?.accountNumber
     );
-
-    const candidateName = String(
-      rawTx.studentName ||
-      rawTx.storeName ||
-      rawTx.userName ||
-      rawTx.customerName ||
-      rawTx.accountName ||
-      rawTx.senderName ||
-      rawTx.recipientName ||
-      rawTx.name ||
-      nestedStudent?.name ||
-      nestedStudent?.fullName ||
-      nestedStore?.storeName ||
-      nestedCustomer?.name ||
-      ''
+    const name = firstValue(
+      raw.studentName, raw.storeName, raw.userName, raw.customerName, raw.accountName,
+      raw.senderName, raw.recipientName, raw.name, student?.name, student?.fullName,
+      store?.storeName, customer?.name
     ).toLowerCase().trim();
 
-    const matchedStudent =
-      (candidateId ? studentById.get(candidateId) : undefined) ||
-      (candidateEmail ? studentByEmail.get(candidateEmail) : undefined) ||
-      (candidateName ? studentByName.get(candidateName) : undefined);
+    const studentExact = l.studentById.get(id) || l.studentByEmail.get(email);
+    const matchedStudent = studentExact || l.studentByName.get(name);
+    const matchedStore = l.storeById.get(id) || l.storeByEmail.get(email) || l.storeByName.get(name);
+    const matchedUser = l.userById.get(id) || l.userByEmail.get(email) || l.userByWallet.get(walletNo);
 
-    const matchedStore =
-      (candidateId ? storeById.get(candidateId) : undefined) ||
-      (candidateEmail ? storeByEmail.get(candidateEmail) : undefined) ||
-      (candidateName ? storeByName.get(candidateName) : undefined);
-
-    const matchedUser =
-      (candidateId ? userById.get(candidateId) : undefined) ||
-      (candidateEmail ? userByEmail.get(candidateEmail) : undefined) ||
-      (candidateWallet ? userByWallet.get(candidateWallet) : undefined);
+    const hasRole = (role: string) =>
+      [raw.role, raw.userRole, matchedUser?.role].some((r) => String(r || '').toLowerCase() === role);
 
     const isStore = Boolean(
-      matchedStore ||
-      nestedStore ||
-      rawTx.storeId ||
-      rawTx.store_id ||
-      rawTx.storeName ||
-      rawTx.store ||
-      (typeof rawTx.role === 'string' && rawTx.role.toLowerCase() === 'store') ||
-      (typeof rawTx.userRole === 'string' && rawTx.userRole.toLowerCase() === 'store') ||
-      matchedUser?.role?.toLowerCase() === 'store'
+      matchedStore || raw.store || raw.storeId || raw.store_id || raw.storeName || hasRole('store')
     );
-
     const isStudent = !isStore && Boolean(
-      matchedStudent ||
-      nestedStudent ||
-      rawTx.studentId ||
-      rawTx.student_id ||
-      rawTx.studentName ||
-      rawTx.studentEmail ||
-      (typeof rawTx.role === 'string' && rawTx.role.toLowerCase() === 'student') ||
-      (typeof rawTx.userRole === 'string' && rawTx.userRole.toLowerCase() === 'student') ||
-      matchedUser?.role?.toLowerCase() === 'student'
+      matchedStudent || student || raw.studentId || raw.student_id || raw.studentName ||
+      raw.studentEmail || hasRole('student')
     );
 
-    const inferredRole = isStore
-      ? 'store'
-      : isStudent
-        ? 'student'
-        : (
-          rawTx.role ||
-          rawTx.userRole ||
-          nestedUser?.role ||
-          matchedUser?.role ||
-          (rawTx.agent || rawTx.agentId ? 'agent' : undefined) ||
-          (rawTx.schoolId ? 'school' : undefined) ||
-          (rawTx.parentId ? 'parent' : undefined) ||
-          (matchedStudent ? 'student' : undefined) ||
-          'other'
-        ) as string;
+    const role = isStore ? 'store' : isStudent ? 'student' : firstValue(
+      raw.role, raw.userRole, user?.role, matchedUser?.role,
+      (raw.agent || raw.agentId) && 'agent', raw.schoolId && 'school', raw.parentId && 'parent', 'other'
+    );
 
-    // Only trust ID/email matches for student name (name-based matching is too broad)
-    const matchedStudentById =
-      (candidateId ? studentById.get(candidateId) : undefined) ||
-      (candidateEmail ? studentByEmail.get(candidateEmail) : undefined);
-
-    const studentName =
-      (nestedStudent?.name as string) ||
-      (nestedStudent ? `${nestedStudent.firstName || ''} ${nestedStudent.lastName || ''}`.trim() : undefined) ||
-      (nestedStudent?.fullName as string) ||
-      (rawTx.studentName as string) ||
-      matchedStudentById?.name ||
-      undefined;
-
-    const storeName =
-      matchedStore?.storeName ||
-      (nestedStore?.storeName as string) ||
-      (rawTx.storeName as string) ||
-      (typeof rawTx.store === 'string' ? rawTx.store : undefined) ||
-      (matchedUser?.storeName as string) ||
-      undefined;
-
-    const resolvedName =
-      (isStore ? storeName : undefined) ||
-      (isStudent ? studentName : undefined) ||
-      studentName ||
-      storeName ||
-      (rawTx.userName as string) ||
-      (nestedUser?.name as string) ||
-      (nestedUser ? `${nestedUser.firstName || ''} ${nestedUser.lastName || ''}`.trim() : undefined) ||
-      (nestedCustomer?.name as string) ||
-      (nestedSender?.name as string) ||
-      (nestedRecipient?.name as string) ||
-      (rawTx.customerName as string) ||
-      (rawTx.senderName as string) ||
-      (rawTx.recipientName as string) ||
-      (rawTx.accountName as string) ||
-      (rawTx.schoolName as string) ||
-      matchedUser?.name ||
-      (matchedUser ? `${matchedUser.firstName || ''} ${matchedUser.lastName || ''}`.trim() : undefined) ||
-      (matchedUser?.schoolName as string) ||
-      'Unknown User';
-
-    const resolvedEmail =
-      (isStore ? (matchedStore?.email || (rawTx.storeEmail as string)) : undefined) ||
-      (isStudent ? (matchedStudentById?.email || (rawTx.studentEmail as string)) : undefined) ||
-      matchedStudentById?.email ||
-      matchedStore?.email ||
-      (nestedStudent?.email as string) ||
-      (nestedStore?.email as string) ||
-      (rawTx.studentEmail as string) ||
-      (rawTx.storeEmail as string) ||
-      (matchedUser?.email as string) ||
-      '';
+    const studentName = firstValue(student?.name, fullName(student), student?.fullName, raw.studentName, studentExact?.name);
+    const storeName = firstValue(matchedStore?.storeName, store?.storeName, raw.storeName, text(raw.store), matchedUser?.storeName);
+    const matched = matchedUser as unknown as Rec | undefined;
 
     return {
       ...tx,
-      _id: tx._id || `tx-${idx}`,
-      amount: rawAmount,
-      displayAmount: rawAmount,
-      userRole: inferredRole.toLowerCase(),
-      userName: resolvedName,
-      userEmail: resolvedEmail,
+      _id: tx._id || `tx-${index}`,
+      amount: Number(tx.amount) || 0,
+      userRole: role.toLowerCase(),
+      userName: firstValue(
+        isStore && storeName, studentName, storeName, raw.userName, user?.name, fullName(user),
+        customer?.name, sender?.name, recipient?.name, raw.customerName, raw.senderName,
+        raw.recipientName, raw.accountName, raw.schoolName, matched?.name, fullName(matched),
+        matched?.schoolName, 'Unknown User'
+      ),
+      userEmail: firstValue(
+        isStore && (matchedStore?.email || raw.storeEmail), studentExact?.email, matchedStore?.email,
+        student?.email, store?.email, raw.studentEmail, raw.storeEmail, matchedUser?.email, email
+      ),
       displayDate: formatDate(tx.createdAt || tx.date),
       status: tx.status || 'Successful',
-      reference: tx.reference || (rawTx.reference as string) || (rawTx.transactionId as string) || `REF-${Math.random().toString(36).substring(2, 9).toUpperCase()}`
+      // No random fallback: a reference must stay the same so it can be searched
+      reference: firstValue(tx.reference, raw.transactionId, tx._id, 'N/A'),
     };
   });
+
+/* ----------------------------- UI constants ---------------------------- */
+
+const TABS: Array<{ id: RoleTab; label: string; icon: React.ComponentType<{ size?: number }> }> = [
+  { id: 'all', label: 'All Transactions', icon: Users },
+  { id: 'student', label: 'Student', icon: GraduationCap },
+  { id: 'school', label: 'School', icon: Building2 },
+  { id: 'parent', label: 'Parent', icon: User },
+  { id: 'agent', label: 'Agent', icon: Shield },
+  { id: 'store', label: 'Store', icon: StoreIcon },
+];
+
+const ROLE_COLORS: Record<string, string> = {
+  student: 'bg-blue-100 text-blue-800',
+  school: 'bg-cyan-100 text-cyan-800',
+  parent: 'bg-pink-100 text-pink-800',
+  agent: 'bg-emerald-100 text-emerald-800',
+  store: 'bg-amber-100 text-amber-800',
+  admin: 'bg-purple-100 text-purple-800',
 };
 
-const getTxType = (tx?: EnrichedTransaction | null): string => {
-  if (!tx) return 'Transfer';
-  const raw = tx as Record<string, unknown>;
-  return String(tx.transactionType || raw.type || raw.category || 'Transfer');
+const inputCls =
+  'w-full py-2 px-3 text-sm text-black bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500';
+const buttonCls =
+  'inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed';
+const cardCls = 'bg-white rounded-xl shadow-sm border border-gray-200';
+
+const PRINT_CSS = `@media print {
+  body * { visibility: hidden; }
+  #receipt, #receipt * { visibility: visible; }
+  #receipt { position: absolute; top: 0; left: 0; width: 100%; }
+}`;
+
+const RoleBadge = ({ role }: { role?: string }) => (
+  <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase ${ROLE_COLORS[role || ''] || 'bg-gray-100 text-gray-800'}`}>
+    {role || 'User'}
+  </span>
+);
+
+const StatusBadge = ({ status }: { status?: unknown }) => {
+  const s = normalizeStatus(status);
+  const [color, Icon, label] =
+    s === 'successful' ? (['bg-green-100 text-green-800', CheckCircle, 'Successful'] as const)
+      : s === 'pending' ? (['bg-yellow-100 text-yellow-800', Clock, 'Pending'] as const)
+        : (['bg-red-100 text-red-800', XCircle, String(status)] as const);
+  return (
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${color}`}>
+      <Icon size={12} className="mr-1" />
+      {label}
+    </span>
+  );
 };
 
-const getTxStatus = (tx?: EnrichedTransaction | null): string => {
-  if (!tx) return 'Successful';
-  return String(tx.status || 'Successful');
-};
-
-const getTxDirection = (tx?: EnrichedTransaction | null): string => {
-  if (!tx) return 'debit';
-  const raw = tx as Record<string, unknown>;
-  return String(tx.direction || raw.category || 'debit');
-};
+/* ------------------------------ Component ------------------------------ */
 
 const Transactions: React.FC = () => {
   useAuth();
-  const [searchParams] = useSearchParams();
-  const initialRoleParam = (searchParams.get('role')?.toLowerCase() as RoleTab) || 'all';
-  const initialUserParam = searchParams.get('user') || '';
+  const [searchParams, setSearchParams] = useSearchParams();
+  const roleParam = searchParams.get('role')?.toLowerCase() as RoleTab;
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeMenu, setActiveMenu] = useState('transactions');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
-  // Transactions for the CURRENT page only (server-side pagination)
-  const [allTransactions, setAllTransactions] = useState<EnrichedTransaction[]>([]);
+  const [pageRows, setPageRows] = useState<EnrichedTransaction[]>([]);
+  const [fullList, setFullList] = useState<EnrichedTransaction[] | null>(null);
   const [pagination, setPagination] = useState<PaginationMeta>({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const [activeTab, setActiveTab] = useState<RoleTab>(
-    ['all', 'student', 'school', 'parent', 'agent', 'store'].includes(initialRoleParam)
-      ? initialRoleParam
-      : 'all'
-  );
-
-  // Filters (applied on the loaded page)
-  const [searchTerm, setSearchTerm] = useState(initialUserParam);
+  const [activeTab, setActiveTab] = useState<RoleTab>(TABS.some((t) => t.id === roleParam) ? roleParam : 'all');
+  const [searchTerm, setSearchTerm] = useState(searchParams.get('user') || '');
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-
-  // Pagination (drives the API request)
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState<number>(10);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
 
-  // Modal / Receipt state
   const [selectedTxn, setSelectedTxn] = useState<EnrichedTransaction | null>(null);
-  const [copySuccess, setCopySuccess] = useState(false);
-  const receiptRef = useRef<HTMLDivElement>(null);
+  const [copiedRef, setCopiedRef] = useState('');
 
-  // Lookup maps are expensive to build, so build once and reuse for every page
-  const lookupsRef = useRef<Lookups | null>(null);
-  const lookupsPromiseRef = useRef<Promise<Lookups> | null>(null);
-  // Guards against out-of-order responses when the user pages quickly
+  const lookupsRef = useRef<Promise<Lookups> | null>(null);
   const requestIdRef = useRef(0);
+  const getLookups = useCallback(() => (lookupsRef.current ??= buildLookups()), []);
 
-  const getLookups = useCallback((): Promise<Lookups> => {
-    if (lookupsRef.current) return Promise.resolve(lookupsRef.current);
-    if (!lookupsPromiseRef.current) {
-      lookupsPromiseRef.current = buildLookups().then((l) => {
-        lookupsRef.current = l;
-        return l;
-      });
-    }
-    return lookupsPromiseRef.current;
-  }, []);
+  const isFiltered =
+    activeTab !== 'all' || searchTerm.trim() !== '' || statusFilter !== 'all' ||
+    typeFilter !== 'all' || fromDate !== '' || toDate !== '';
 
-  const fetchTransactionsPage = useCallback(
-    async (page: number, limit: number, isRefresh = false) => {
-      const requestId = ++requestIdRef.current;
-      try {
-        if (isRefresh) setRefreshing(true);
-        setLoading(true);
-
-        // Only the requested page is fetched; lookups load in parallel (first time only)
-        const [res, lookups] = await Promise.all([
-          getAdminTransactionsPage({ page, limit }) as Promise<unknown>,
-          getLookups()
-        ]);
-
-        if (requestId !== requestIdRef.current) return; // a newer request superseded this one
-
-        const { items, pagination: meta } = normalizeTransactionsResponse(res, page, limit);
-        setAllTransactions(enrichTransactions(items, lookups));
-        setPagination(meta);
-      } catch (error) {
-        if (requestId !== requestIdRef.current) return;
-        console.error('Error loading admin transactions:', error);
-      } finally {
-        if (requestId === requestIdRef.current) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    },
-    [getLookups]
-  );
-
-  // Fetch whenever the page or page size changes (also runs once on mount for page 1 only)
+  // Normal browsing: fetch one page at a time
   useEffect(() => {
-    fetchTransactionsPage(currentPage, itemsPerPage);
-  }, [currentPage, itemsPerPage, fetchTransactionsPage]);
+    if (isFiltered) return;
+    const requestId = ++requestIdRef.current;
+    setLoading(true);
+    setError('');
+    Promise.all([getAdminTransactionsPage({ page: currentPage, limit: itemsPerPage }), getLookups()])
+      .then(([res, lookups]) => {
+        if (requestId !== requestIdRef.current) return;
+        const result = normalizeResponse(res, currentPage, itemsPerPage);
+        setPageRows(enrich(result.items, lookups));
+        setPagination(result.pagination);
+      })
+      .catch((err) => {
+        console.error('Error loading transactions:', err);
+        if (requestId === requestIdRef.current) setError('Could not load transactions. Click Refresh to try again.');
+      })
+      .finally(() => {
+        if (requestId === requestIdRef.current) setLoading(false);
+      });
+  }, [isFiltered, currentPage, itemsPerPage, reloadKey, getLookups]);
 
-  const goToPage = (page: number) => {
-    const target = Math.min(Math.max(1, page), pagination.totalPages);
-    if (target !== currentPage) setCurrentPage(target);
-  };
-
-  // Tab counts (for the loaded page; "All" shows the server-side grand total)
-  const tabCounts = useMemo(() => {
-    return {
-      all: pagination.total,
-      student: allTransactions.filter(t => (t.userRole || '').toLowerCase() === 'student').length,
-      school: allTransactions.filter(t => (t.userRole || '').toLowerCase() === 'school').length,
-      parent: allTransactions.filter(t => (t.userRole || '').toLowerCase() === 'parent').length,
-      agent: allTransactions.filter(t => (t.userRole || '').toLowerCase() === 'agent').length,
-      store: allTransactions.filter(t => (t.userRole || '').toLowerCase() === 'store').length,
+  // Filtering: load every transaction once, so search covers all pages
+  useEffect(() => {
+    if (!isFiltered || fullList) return;
+    let cancelled = false;
+    setError('');
+    Promise.all([fetchEveryTransaction(), getLookups()])
+      .then(([items, lookups]) => {
+        if (!cancelled) setFullList(enrich(items, lookups));
+      })
+      .catch((err) => {
+        console.error('Error searching transactions:', err);
+        if (!cancelled) setError('Could not search transactions. Click Refresh to try again.');
+      });
+    return () => {
+      cancelled = true;
     };
-  }, [allTransactions, pagination.total]);
+  }, [isFiltered, fullList, reloadKey, getLookups]);
 
-  // Filtered transactions (client-side filtering of the loaded page)
-  const filteredTransactions = useMemo(() => {
-    return allTransactions.filter((tx) => {
-      if (activeTab !== 'all' && (tx.userRole || '').toLowerCase() !== activeTab) {
-        return false;
-      }
+  const isBusy = !error && (isFiltered ? !fullList : loading);
+  const source = useMemo(() => (isFiltered ? fullList ?? [] : pageRows), [isFiltered, fullList, pageRows]);
 
-      if (searchTerm.trim()) {
-        const query = searchTerm.toLowerCase();
-        const matchesRef = String(tx.reference || '').toLowerCase().includes(query);
-        const matchesName = String(tx.userName || '').toLowerCase().includes(query);
-        const matchesEmail = String(tx.userEmail || '').toLowerCase().includes(query);
-        const matchesDesc = String(tx.description || '').toLowerCase().includes(query);
-        const matchesType = getTxType(tx).toLowerCase().includes(query);
-        const matchesAmount = String(tx.amount).includes(query);
-
-        if (!matchesRef && !matchesName && !matchesEmail && !matchesDesc && !matchesType && !matchesAmount) {
-          return false;
-        }
-      }
-
-      if (statusFilter !== 'all') {
-        const normStatus = getTxStatus(tx).toLowerCase();
-        if (normStatus !== statusFilter.toLowerCase()) {
-          return false;
-        }
-      }
-
-      if (typeFilter !== 'all') {
-        const normType = (getTxType(tx) + ' ' + getTxDirection(tx)).toLowerCase();
-        if (!normType.includes(typeFilter.toLowerCase())) {
-          return false;
-        }
-      }
-
-      if (fromDate) {
-        const txTime = new Date(tx.createdAt || tx.date || '').getTime();
-        const fromTime = new Date(fromDate).getTime();
-        if (txTime < fromTime) return false;
-      }
-
-      if (toDate) {
-        const txTime = new Date(tx.createdAt || tx.date || '').getTime();
-        const toTime = new Date(toDate).setHours(23, 59, 59, 999);
-        if (txTime > toTime) return false;
-      }
-
+  const filtered = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return source.filter((tx) => {
+      if (activeTab !== 'all' && tx.userRole !== activeTab) return false;
+      if (query && !searchableText(tx).includes(query)) return false;
+      if (statusFilter !== 'all' && normalizeStatus(tx.status) !== statusFilter) return false;
+      if (typeFilter !== 'all' && !`${getTxType(tx)} ${getTxDirection(tx)}`.toLowerCase().includes(typeFilter)) return false;
+      const time = new Date(tx.createdAt || tx.date || '').getTime();
+      if (fromDate && !(time >= new Date(`${fromDate}T00:00:00`).getTime())) return false;
+      if (toDate && !(time <= new Date(`${toDate}T23:59:59.999`).getTime())) return false;
       return true;
     });
-  }, [allTransactions, activeTab, searchTerm, statusFilter, typeFilter, fromDate, toDate]);
+  }, [source, activeTab, searchTerm, statusFilter, typeFilter, fromDate, toDate]);
 
-  // Stats (volume/status figures reflect the loaded page; record count is the server total)
-  const stats = useMemo(() => {
-    const totalVolume = filteredTransactions.reduce((acc, t) => acc + (t.amount || 0), 0);
-    const successful = filteredTransactions.filter(t => (t.status || '').toLowerCase() === 'successful' || (t.status || '').toLowerCase() === 'success');
-    const pending = filteredTransactions.filter(t => (t.status || '').toLowerCase() === 'pending');
-    const failed = filteredTransactions.filter(t => ['failed', 'declined', 'cancelled'].includes((t.status || '').toLowerCase()));
+  const total = isFiltered ? filtered.length : pagination.total;
+  const totalPages = Math.max(1, isFiltered ? Math.ceil(total / itemsPerPage) : pagination.totalPages);
+  const rows = isFiltered ? filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage) : filtered;
+  const rangeStart = rows.length ? (currentPage - 1) * itemsPerPage + 1 : 0;
+  const rangeEnd = rows.length ? rangeStart + rows.length - 1 : 0;
+  const scope = isFiltered ? 'filtered' : 'page';
 
-    const successVolume = successful.reduce((acc, t) => acc + (t.amount || 0), 0);
+  const summarize = (status?: string) => {
+    const list = status ? filtered.filter((t) => normalizeStatus(t.status) === status) : filtered;
+    return { count: list.length, amount: list.reduce((sum, t) => sum + (t.amount || 0), 0) };
+  };
+  const cards = [
+    { title: `Volume (${scope})`, data: summarize(), color: 'text-gray-900' },
+    { title: 'Successful', data: summarize('successful'), color: 'text-green-700' },
+    { title: 'Pending', data: summarize('pending'), color: 'text-yellow-700' },
+    { title: 'Failed / Cancelled', data: summarize('failed'), color: 'text-red-700' },
+  ];
 
-    return {
-      totalVolume,
-      pageCount: filteredTransactions.length,
-      successCount: successful.length,
-      successVolume,
-      pendingCount: pending.length,
-      failedCount: failed.length,
-    };
-  }, [filteredTransactions]);
-
-  // Range label for the pagination footer (based on the server page)
-  const rangeStart = allTransactions.length > 0 ? (pagination.page - 1) * pagination.limit + 1 : 0;
-  const rangeEnd = allTransactions.length > 0 ? rangeStart + allTransactions.length - 1 : 0;
-  const totalPages = Math.max(1, pagination.totalPages);
-
-  // CSV Export (exports the filtered rows currently loaded)
-  const escapeCsv = (val: unknown) => {
-    const str = String(val ?? '');
-    return `"${str.replace(/"/g, '""')}"`;
+  // Any filter change goes back to page 1
+  const changeFilter = <T,>(setter: (value: T) => void) => (value: T) => {
+    setter(value);
+    setCurrentPage(1);
   };
 
-  const handleExportCSV = () => {
-    if (filteredTransactions.length === 0) {
-      alert('No transactions available to export.');
-      return;
-    }
+  const handleReset = () => {
+    setActiveTab('all');
+    setSearchTerm('');
+    setStatusFilter('all');
+    setTypeFilter('all');
+    setFromDate('');
+    setToDate('');
+    setCurrentPage(1);
+    setSearchParams({}, { replace: true });
+  };
 
-    const headers = [
-      'Transaction Reference',
-      'Date & Time',
-      'User Name',
-      'User Role',
-      'User Email',
-      'Transaction Type',
-      'Direction',
-      'Amount (NGN)',
-      'Charges (NGN)',
-      'Status',
-      'Description'
+  const handleRefresh = () => {
+    setError('');
+    setFullList(null);
+    setReloadKey((k) => k + 1);
+  };
+
+  const handleCopy = (ref?: string) => {
+    if (!ref) return;
+    navigator.clipboard.writeText(ref);
+    setCopiedRef(ref);
+    setTimeout(() => setCopiedRef(''), 2000);
+  };
+
+  const handleExport = () => {
+    const escape = (value: unknown) => {
+      let s = String(value ?? '');
+      if (/^[=+\-@]/.test(s)) s = `'${s}`; // stops spreadsheets running it as a formula
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const data = [
+      ['Reference', 'Date & Time', 'User Name', 'Role', 'Email', 'Type', 'Direction', 'Amount (NGN)', 'Charges (NGN)', 'Status', 'Description'],
+      ...filtered.map((t) => [
+        t.reference, t.displayDate, t.userName, t.userRole, t.userEmail, getTxType(t),
+        getTxDirection(t), t.amount, t.charges || 0, t.status, t.description,
+      ]),
     ];
-
-    const rows = filteredTransactions.map((t) => [
-      t.reference || '',
-      t.displayDate || formatDate(t.createdAt),
-      t.userName || 'N/A',
-      t.userRole || 'N/A',
-      t.userEmail || 'N/A',
-      t.transactionType || t.type || 'Transaction',
-      t.direction || 'debit',
-      t.amount || 0,
-      t.charges || 0,
-      t.status || 'Successful',
-      t.description || ''
-    ]);
-
-    const csvContent = [
-      headers.map(escapeCsv).join(','),
-      ...rows.map(row => row.map(escapeCsv).join(','))
-    ].join('\n');
-
-    const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
+    const csv = data.map((row) => row.map(escape).join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a');
-    const dateStr = new Date().toISOString().slice(0, 10);
     link.href = url;
-    link.download = `admin-transactions-${activeTab}-page${pagination.page}-${dateStr}.csv`;
-    document.body.appendChild(link);
+    link.download = `admin-transactions-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
-    document.body.removeChild(link);
     URL.revokeObjectURL(url);
   };
 
-  const handleCopyReference = (ref?: string) => {
-    if (!ref) return;
-    navigator.clipboard.writeText(ref);
-    setCopySuccess(true);
-    setTimeout(() => setCopySuccess(false), 2500);
-  };
-
-  const handlePrintReceipt = () => {
-    window.print();
-  };
-
-  const getStatusBadge = (status?: string) => {
-    const norm = (status || '').toLowerCase();
-    if (norm === 'successful' || norm === 'success' || norm === 'completed') {
-      return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">
-          <CheckCircle size={12} className="mr-1" />
-          Successful
-        </span>
-      );
-    }
-    if (norm === 'pending') {
-      return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-yellow-100 text-yellow-800">
-          <Clock size={12} className="mr-1" />
-          Pending
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-800">
-        <XCircle size={12} className="mr-1" />
-        {status || 'Failed'}
-      </span>
-    );
-  };
-
-  const getRoleBadge = (role?: string) => {
-    const roleColors: Record<string, string> = {
-      student: 'bg-blue-100 text-blue-800',
-      school: 'bg-cyan-100 text-cyan-800',
-      parent: 'bg-pink-100 text-pink-800',
-      agent: 'bg-emerald-100 text-emerald-800',
-      store: 'bg-amber-100 text-amber-800',
-      admin: 'bg-purple-100 text-purple-800',
-    };
-    const norm = (role || 'student').toLowerCase();
-    return (
-      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wider ${roleColors[norm] || 'bg-gray-100 text-gray-800'}`}>
-        {role || 'User'}
-      </span>
-    );
-  };
-
-  const tabs: Array<{ id: RoleTab; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }> = [
-    { id: 'all', label: 'All Transactions', icon: Users },
-    { id: 'student', label: 'Student', icon: GraduationCap },
-    { id: 'school', label: 'School', icon: Building2 },
-    { id: 'parent', label: 'Parent', icon: User },
-    { id: 'agent', label: 'Agent', icon: Shield },
-    { id: 'store', label: 'Store', icon: StoreIcon },
-  ];
-
-  const isFilteredView =
-    activeTab !== 'all' || searchTerm.trim() !== '' || statusFilter !== 'all' || typeFilter !== 'all' || fromDate !== '' || toDate !== '';
+  const firstPageButton = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+  const pageNumbers = Array.from({ length: Math.min(5, totalPages) }, (_, i) => firstPageButton + i);
 
   return (
     <div className="flex h-screen bg-gray-100">
-      <AdminSidebar
-        sidebarOpen={sidebarOpen}
-        setSidebarOpen={setSidebarOpen}
-        activeMenu={activeMenu}
-        setActiveMenu={setActiveMenu}
-      />
+      <AdminSidebar sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} activeMenu={activeMenu} setActiveMenu={setActiveMenu} />
 
       <div className="flex-1 flex flex-col overflow-hidden">
-        <AdminHeader
-          sidebarOpen={sidebarOpen}
-          setSidebarOpen={setSidebarOpen}
-          activeMenu={activeMenu}
-        />
+        <AdminHeader sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} activeMenu={activeMenu} />
 
         <main className="flex-1 overflow-y-auto bg-gray-50 p-4 sm:p-6 lg:p-8">
           <div className="max-w-7xl mx-auto space-y-6">
-            {/* Header Section */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2">
-                  <div className="p-2 bg-blue-600 rounded-lg text-white">
-                    <ArrowLeftRight size={22} />
-                  </div>
-                  <div>
-                    <h1 className="text-2xl font-bold text-gray-900">Platform Transactions</h1>
-                    <p className="text-gray-600 text-sm mt-0.5">
-                      Monitor and audit all student, school, parent, agent, and store financial activities.
-                    </p>
-                  </div>
-                </div>
+                <h1 className="text-2xl font-bold text-gray-900">Platform Transactions</h1>
+                <p className="text-gray-600 text-sm">Monitor and audit all student, school, parent, agent, and store activity.</p>
               </div>
-
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => fetchTransactionsPage(currentPage, itemsPerPage, true)}
-                  disabled={refreshing || loading}
-                  className="bg-white border border-gray-300 rounded-lg px-3.5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 flex items-center shadow-sm transition disabled:opacity-60"
-                  title="Refresh this page of transactions"
-                >
-                  <RefreshCw size={16} className={`mr-1.5 text-blue-600 ${refreshing ? 'animate-spin' : ''}`} />
-                  {refreshing ? 'Refreshing...' : 'Refresh'}
+              <div className="flex gap-3">
+                <button onClick={handleRefresh} disabled={isBusy} className={buttonCls}>
+                  <RefreshCw size={16} className={isBusy ? 'animate-spin' : ''} /> Refresh
                 </button>
-
                 <button
-                  type="button"
-                  onClick={handleExportCSV}
-                  disabled={filteredTransactions.length === 0}
-                  className="bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-semibold hover:bg-blue-700 flex items-center shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition"
+                  onClick={handleExport}
+                  disabled={isBusy || filtered.length === 0}
+                  className="inline-flex items-center gap-2 bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
                 >
-                  <Download size={16} className="mr-2" />
-                  Export to CSV ({filteredTransactions.length})
+                  <Download size={16} /> Export to CSV ({filtered.length})
                 </button>
               </div>
             </div>
 
-            {/* Metric KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-200">
-                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Page Volume</p>
-                <p className="text-2xl font-bold text-gray-900 mt-1">{loading ? 'Loading...' : formatCurrency(stats.totalVolume)}</p>
-                <div className="flex items-center justify-between text-xs text-gray-500 mt-3 pt-3 border-t border-gray-100">
-                  <span>Total Records:</span>
-                  <span className="font-semibold text-gray-800">{loading ? 'Loading...' : pagination.total.toLocaleString()}</span>
+              {cards.map((card) => (
+                <div key={card.title} className={`${cardCls} p-5`}>
+                  <p className="text-xs font-semibold text-gray-500">{card.title}</p>
+                  <p className={`text-2xl font-bold mt-1 ${card.color}`}>{isBusy ? '...' : formatCurrency(card.data.amount)}</p>
+                  <p className="text-xs text-gray-500 mt-2">{isBusy ? '...' : card.data.count} transactions</p>
                 </div>
-              </div>
-
-              <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-200">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-green-700">Successful Volume</p>
-                  <span className="bg-green-100 text-green-800 text-xs px-2 py-0.5 rounded-full font-bold">
-                    {loading ? 'Loading...' : stats.successCount}
-                  </span>
-                </div>
-                <p className="text-2xl font-bold text-green-700 mt-1">{loading ? 'Loading...' : formatCurrency(stats.successVolume)}</p>
-                <div className="flex items-center justify-between text-xs text-gray-500 mt-3 pt-3 border-t border-gray-100">
-                  <span>Success Rate (page):</span>
-                  <span className="font-semibold text-green-700">
-                    {loading ? 'Loading...' : stats.pageCount > 0 ? Math.round((stats.successCount / stats.pageCount) * 100) : 0}%
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-200">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-yellow-700">Pending Transactions</p>
-                  <span className="bg-yellow-100 text-yellow-800 text-xs px-2 py-0.5 rounded-full font-bold">
-                    {loading ? 'Loading...' : stats.pendingCount}
-                  </span>
-                </div>
-                <p className="text-2xl font-bold text-yellow-700 mt-1">{loading ? 'Loading...' : stats.pendingCount}</p>
-                <div className="flex items-center justify-between text-xs text-gray-500 mt-3 pt-3 border-t border-gray-100">
-                  <span>Requires Attention</span>
-                  <span className="text-xs text-yellow-600 font-medium">{loading ? 'Loading...' : stats.pendingCount > 0 ? 'Pending action' : 'All clear'}</span>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-200">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-red-700">Failed / Cancelled</p>
-                  <span className="bg-red-100 text-red-800 text-xs px-2 py-0.5 rounded-full font-bold">
-                    {loading ? 'Loading...' : stats.failedCount}
-                  </span>
-                </div>
-                <p className="text-2xl font-bold text-red-700 mt-1">{loading ? 'Loading...' : stats.failedCount}</p>
-                <div className="flex items-center justify-between text-xs text-gray-500 mt-3 pt-3 border-t border-gray-100">
-                  <span>Failure Rate (page):</span>
-                  <span className="font-semibold text-red-700">
-                    {loading ? 'Loading...' : stats.pageCount > 0 ? Math.round((stats.failedCount / stats.pageCount) * 100) : 0}%
-                  </span>
-                </div>
-              </div>
+              ))}
             </div>
 
-            {/* Role Filter Tabs */}
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-2 flex flex-wrap gap-2">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                const count = tabCounts[tab.id];
-
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${isActive
-                      ? 'bg-blue-600 text-white shadow-md'
-                      : 'bg-gray-50 text-gray-700 hover:bg-gray-100'
-                      }`}
-                  >
-                    <Icon size={16} />
-                    <span>{tab.label}</span>
-                    <span
-                      className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold ${isActive ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-800'
-                        }`}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className={`${cardCls} p-2 flex flex-wrap gap-2`}>
+              {TABS.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => changeFilter(setActiveTab)(id)}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold ${activeTab === id ? 'bg-blue-600 text-white' : 'bg-gray-50 text-gray-700 hover:bg-gray-100'}`}
+                >
+                  <Icon size={16} />
+                  {label}
+                  <span className="px-2 rounded-full text-xs bg-gray-200 text-gray-800">
+                    {id === 'all'
+                      ? (isFiltered ? source.length : pagination.total)
+                      : source.filter((t) => t.userRole === id).length}
+                  </span>
+                </button>
+              ))}
             </div>
 
-            {/* Filters Bar */}
-            <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-200 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                {/* Search */}
-                <div className="md:col-span-4">
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
-                    <input
-                      type="text"
-                      placeholder="Search ref, user, email, description..."
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-black"
-                    />
-                  </div>
-                </div>
-
-                {/* Status Filter */}
-                <div className="md:col-span-2">
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                    className="w-full py-2 px-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-black bg-white"
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="successful">Successful</option>
-                    <option value="pending">Pending</option>
-                    <option value="failed">Failed</option>
-                  </select>
-                </div>
-
-                {/* Type Filter */}
-                <div className="md:col-span-2">
-                  <select
-                    value={typeFilter}
-                    onChange={(e) => setTypeFilter(e.target.value)}
-                    className="w-full py-2 px-3 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-black bg-white"
-                  >
-                    <option value="all">All Types</option>
-                    <option value="transfer">Transfer</option>
-                    <option value="withdraw">Withdrawal</option>
-                    <option value="fee">School Fee</option>
-                    <option value="credit">Credit / Deposit</option>
-                    <option value="debit">Debit</option>
-                  </select>
-                </div>
-
-                {/* From Date */}
-                <div className="md:col-span-2">
-                  <input
-                    type="date"
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
-                    className="w-full py-2 px-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-black"
-                    title="From Date"
-                  />
-                </div>
-
-                {/* To Date */}
-                <div className="md:col-span-2">
-                  <input
-                    type="date"
-                    value={toDate}
-                    onChange={(e) => setToDate(e.target.value)}
-                    className="w-full py-2 px-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-black"
-                    title="To Date"
-                  />
-                </div>
+            <div className={`${cardCls} p-4 grid grid-cols-1 md:grid-cols-12 gap-3`}>
+              <div className="md:col-span-3 relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
+                <input
+                  value={searchTerm}
+                  onChange={(e) => changeFilter(setSearchTerm)(e.target.value)}
+                  placeholder="Search ID, ref, user, email..."
+                  className={`${inputCls} pl-9`}
+                />
               </div>
-              {isFilteredView && (
-                <p className="text-xs text-gray-500">
-                  Filters apply to the {allTransactions.length} transactions on this page.
-                </p>
-              )}
+              <select value={statusFilter} onChange={(e) => changeFilter(setStatusFilter)(e.target.value)} className={`${inputCls} md:col-span-2`}>
+                <option value="all">All Statuses</option>
+                <option value="successful">Successful</option>
+                <option value="pending">Pending</option>
+                <option value="failed">Failed</option>
+              </select>
+              <select value={typeFilter} onChange={(e) => changeFilter(setTypeFilter)(e.target.value)} className={`${inputCls} md:col-span-2`}>
+                <option value="all">All Types</option>
+                <option value="transfer">Transfer</option>
+                <option value="withdraw">Withdrawal</option>
+                <option value="fee">School Fee</option>
+                <option value="credit">Credit / Deposit</option>
+                <option value="debit">Debit</option>
+              </select>
+              <input type="date" title="From date" value={fromDate} max={toDate || undefined} onChange={(e) => changeFilter(setFromDate)(e.target.value)} className={`${inputCls} md:col-span-2`} />
+              <input type="date" title="To date" value={toDate} min={fromDate || undefined} onChange={(e) => changeFilter(setToDate)(e.target.value)} className={`${inputCls} md:col-span-2`} />
+              <button onClick={handleReset} disabled={!isFiltered} className={`${buttonCls} md:col-span-1`}>
+                <RotateCcw size={14} /> Reset
+              </button>
             </div>
 
-            {/* Transactions Table */}
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+            <div className={`${cardCls} overflow-hidden`}>
               <div className="overflow-x-auto">
                 <table className="w-full">
                   <thead className="bg-gray-50 border-b border-gray-200">
                     <tr>
-                      <th className="px-6 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Reference / ID
-                      </th>
-                      <th className="px-6 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        User / Account
-                      </th>
-                      <th className="px-6 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Role
-                      </th>
-                      <th className="px-6 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Type
-                      </th>
-                      <th className="px-6 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Amount
-                      </th>
-                      <th className="px-6 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Status
-                      </th>
-                      <th className="px-6 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Date
-                      </th>
-                      <th className="px-6 py-3.5 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Actions
-                      </th>
+                      {['Reference / ID', 'User / Account', 'Role', 'Type', 'Amount', 'Status', 'Date', 'Actions'].map((h) => (
+                        <th key={h} className="px-6 py-3 text-left text-xs font-semibold text-gray-500">{h}</th>
+                      ))}
                     </tr>
                   </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {loading ? (
+                  <tbody className="divide-y divide-gray-200">
+                    {isBusy || error || rows.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="px-6 py-12 text-center">
-                          <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-blue-600 mx-auto mb-3"></div>
-                          <p className="text-sm font-medium text-gray-600">Loading transactions data...</p>
+                        <td colSpan={8} className="px-6 py-12 text-center text-sm text-gray-600">
+                          {isBusy
+                            ? 'Loading transactions...'
+                            : error || (isFiltered ? 'No transactions match these filters. Click Reset to clear them.' : 'There are no transactions to show.')}
                         </td>
                       </tr>
-                    ) : filteredTransactions.length > 0 ? (
-                      filteredTransactions.map((tx) => {
-                        const direction = getTxDirection(tx).toLowerCase();
-                        const isCredit = direction === 'credit' || getTxType(tx).toLowerCase().includes('deposit');
-
+                    ) : (
+                      rows.map((tx) => {
+                        const isCredit = getTxDirection(tx) === 'credit' || getTxType(tx).toLowerCase().includes('deposit');
                         return (
-                          <tr key={tx._id || tx.reference} className="hover:bg-gray-50 transition-colors">
-                            <td className="px-6 py-4 whitespace-nowrap">
+                          <tr key={tx._id} className="hover:bg-gray-50 whitespace-nowrap">
+                            <td className="px-6 py-4">
                               <div className="font-mono text-xs text-blue-700 font-semibold flex items-center gap-1.5">
-                                <span>{tx.reference || 'N/A'}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyReference(tx.reference)}
-                                  className="text-gray-400 hover:text-gray-700 transition"
-                                  title="Copy Reference"
-                                >
-                                  <Copy size={12} />
+                                {tx.reference}
+                                <button onClick={() => handleCopy(tx.reference)} title="Copy reference" className="text-gray-400 hover:text-gray-700">
+                                  {copiedRef === tx.reference ? <CheckCircle size={12} /> : <Copy size={12} />}
                                 </button>
                               </div>
-                              <div className="text-xs text-gray-500 truncate max-w-xs mt-0.5">
-                                {tx.description ? String(tx.description) : 'Transaction'}
-                              </div>
+                              <div className="text-xs text-gray-500 truncate max-w-xs">{String(tx.description || 'Transaction')}</div>
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="text-sm font-semibold text-gray-900">{tx.userName ? String(tx.userName) : 'Platform User'}</div>
-                              <div className="text-xs text-gray-500">{tx.userEmail ? String(tx.userEmail) : 'No email'}</div>
+                            <td className="px-6 py-4">
+                              <div className="text-sm font-semibold text-gray-900">{tx.userName}</div>
+                              <div className="text-xs text-gray-500">{tx.userEmail || 'No email'}</div>
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              {getRoleBadge(tx.userRole)}
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700 capitalize">
-                              {getTxType(tx)}
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
+                            <td className="px-6 py-4"><RoleBadge role={tx.userRole} /></td>
+                            <td className="px-6 py-4 text-sm text-gray-700 capitalize">{getTxType(tx)}</td>
+                            <td className="px-6 py-4">
                               <span className={`text-sm font-bold ${isCredit ? 'text-green-600' : 'text-gray-900'}`}>
                                 {isCredit ? '+' : ''}{formatCurrency(tx.amount)}
                               </span>
-                              {Boolean(tx.charges) && (
-                                <div className="text-xs text-gray-400">
-                                  Fee: {formatCurrency(tx.charges)}
-                                </div>
-                              )}
+                              {Boolean(tx.charges) && <div className="text-xs text-gray-400">Fee: {formatCurrency(tx.charges)}</div>}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              {getStatusBadge(getTxStatus(tx))}
+                            <td className="px-6 py-4"><StatusBadge status={tx.status} /></td>
+                            <td className="px-6 py-4 text-xs text-gray-500">
+                              <Calendar size={12} className="inline mr-1" />
+                              {tx.displayDate}
                             </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-500">
-                              <div className="flex items-center">
-                                <Calendar size={12} className="mr-1 text-gray-400" />
-                                {tx.displayDate || formatDate(tx.createdAt)}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                              <button
-                                onClick={() => setSelectedTxn(tx)}
-                                className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-900 font-semibold text-xs bg-blue-50 hover:bg-blue-100 px-2.5 py-1.5 rounded-md transition"
-                              >
-                                <Eye size={14} />
-                                Receipt
+                            <td className="px-6 py-4">
+                              <button onClick={() => setSelectedTxn(tx)} className="inline-flex items-center gap-1 text-blue-600 bg-blue-50 hover:bg-blue-100 text-xs font-semibold px-2.5 py-1.5 rounded-md">
+                                <Eye size={14} /> Receipt
                               </button>
                             </td>
                           </tr>
                         );
                       })
-                    ) : (
-                      <tr>
-                        <td colSpan={8} className="px-6 py-14 text-center">
-                          <ArrowLeftRight size={44} className="mx-auto mb-3 text-gray-300" />
-                          <p className="text-lg font-semibold text-gray-800">No transactions found</p>
-                          <p className="text-sm text-gray-500 mt-1">
-                            {isFilteredView
-                              ? 'No matches on this page. Try adjusting your filters or move to another page.'
-                              : 'There are no transactions to show.'}
-                          </p>
-                        </td>
-                      </tr>
                     )}
                   </tbody>
                 </table>
               </div>
 
-              {/* Pagination Bar with Page Size Dropdown */}
-              <div className="px-6 py-4 bg-gray-50 border-t border-gray-200">
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <div className="flex items-center space-x-4">
-                    <div className="text-sm text-gray-700">
-                      Showing <span className="font-semibold">{rangeStart.toLocaleString()}</span> to{' '}
-                      <span className="font-semibold">{rangeEnd.toLocaleString()}</span> of{' '}
-                      <span className="font-semibold">{pagination.total.toLocaleString()}</span> transactions
-                    </div>
-
-                    <div className="flex items-center space-x-2">
-                      <span className="text-xs text-gray-500">Rows per page:</span>
-                      <select
-                        value={itemsPerPage}
-                        onChange={(e) => {
-                          setItemsPerPage(Number(e.target.value));
-                          setCurrentPage(1);
-                        }}
-                        disabled={loading}
-                        className="border border-gray-300 rounded-md text-xs px-2 py-1 bg-white text-gray-700 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60"
-                      >
-                        <option value={10}>10</option>
-                        <option value={50}>50</option>
-                        <option value={100}>100</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {totalPages > 1 && (
-                    <div className="flex items-center space-x-2">
-                      <button
-                        onClick={() => goToPage(currentPage - 1)}
-                        disabled={currentPage === 1 || loading}
-                        className="px-3 py-1 border text-gray-700 border-gray-300 rounded-md text-sm hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition"
-                      >
-                        <ChevronLeft size={16} />
-                      </button>
-
-                      {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
-                        let pageNum = i + 1;
-                        if (totalPages > 5) {
-                          if (currentPage > 3) {
-                            pageNum = currentPage - 3 + i;
-                          }
-                          if (currentPage > totalPages - 2) {
-                            pageNum = totalPages - 4 + i;
-                          }
-                        }
-                        return pageNum >= 1 && pageNum <= totalPages ? (
-                          <button
-                            key={pageNum}
-                            onClick={() => goToPage(pageNum)}
-                            disabled={loading}
-                            className={`px-3 py-1 border rounded-md text-sm transition disabled:cursor-not-allowed ${currentPage === pageNum
-                              ? 'bg-blue-600 text-white border-blue-600 font-semibold'
-                              : 'border-gray-300 text-gray-700 hover:bg-gray-100'
-                              }`}
-                          >
-                            {pageNum}
-                          </button>
-                        ) : null;
-                      })}
-
-                      <button
-                        onClick={() => goToPage(currentPage + 1)}
-                        disabled={currentPage === totalPages || loading}
-                        className="px-3 py-1 text-gray-700 border border-gray-300 rounded-md text-sm hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition"
-                      >
-                        <ChevronRight size={16} />
-                      </button>
-                    </div>
-                  )}
+              <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div className="flex items-center gap-4 text-sm text-gray-700">
+                  <span>Showing {rangeStart.toLocaleString()} to {rangeEnd.toLocaleString()} of {total.toLocaleString()} transactions</span>
+                  <label className="text-xs text-gray-500">
+                    Rows per page:{' '}
+                    <select
+                      value={itemsPerPage}
+                      onChange={(e) => changeFilter(setItemsPerPage)(Number(e.target.value))}
+                      className="border border-gray-300 rounded-md px-2 py-1 bg-white text-gray-700"
+                    >
+                      {[10, 50, 100].map((n) => <option key={n}>{n}</option>)}
+                    </select>
+                  </label>
                 </div>
+                {totalPages > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => setCurrentPage(currentPage - 1)} disabled={currentPage === 1 || isBusy} className={buttonCls} aria-label="Previous page">
+                      <ChevronLeft size={16} />
+                    </button>
+                    {pageNumbers.map((n) => (
+                      <button
+                        key={n}
+                        onClick={() => setCurrentPage(n)}
+                        disabled={isBusy}
+                        className={`px-3 py-1 border rounded-md text-sm ${n === currentPage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 text-gray-700 hover:bg-gray-100'}`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                    <button onClick={() => setCurrentPage(currentPage + 1)} disabled={currentPage >= totalPages || isBusy} className={buttonCls} aria-label="Next page">
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Receipt Modal */}
           {selectedTxn && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-                <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 bg-gray-50">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-blue-600 rounded-lg text-white">
-                      <ArrowLeftRight size={18} />
-                    </div>
-                    <h3 className="font-bold text-gray-900">Transaction Receipt</h3>
-                  </div>
-                  <button
-                    onClick={() => setSelectedTxn(null)}
-                    className="text-gray-400 hover:text-gray-700 text-2xl font-light leading-none"
-                  >
-                    ×
-                  </button>
-                </div>
-
-                <div ref={receiptRef} className="p-6 space-y-6">
-                  {/* XPAY Receipt Header */}
+              <style>{PRINT_CSS}</style>
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-full overflow-y-auto">
+                <div id="receipt" className="p-6 bg-white">
                   <div className="text-center pb-4 border-b border-dashed border-gray-200">
-                    <div className="flex justify-center mb-3">
-                      <img src="/xpay.jpeg" alt="XPAY Logo" className="h-14 w-auto object-contain rounded-xl" />
-                    </div>
-                    <h3 className="text-sm font-black uppercase tracking-widest text-gray-500 mb-2">Transaction Receipt</h3>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Transaction Amount</p>
-                    <p className="text-3xl font-extrabold text-blue-700 mt-1">
-                      {formatCurrency(selectedTxn.amount)}
-                    </p>
-                    <div className="mt-2 flex justify-center">
-                      {getStatusBadge(selectedTxn.status)}
-                    </div>
+                    <img src="/xpay.jpeg" alt="XPAY Logo" className="h-14 mx-auto mb-3 rounded-xl" />
+                    <h3 className="text-sm font-bold text-gray-500">Transaction Receipt</h3>
+                    <p className="text-3xl font-extrabold text-blue-700 my-2">{formatCurrency(selectedTxn.amount)}</p>
+                    <StatusBadge status={selectedTxn.status} />
                   </div>
-
-                  <div className="space-y-3 text-sm">
-                    <div className="flex justify-between py-1 border-b border-gray-50">
-                      <span className="text-gray-500">Reference:</span>
-                      <span className="font-mono font-medium text-gray-900">{selectedTxn.reference}</span>
-                    </div>
-
-                    <div className="flex justify-between py-1 border-b border-gray-50">
-                      <span className="text-gray-500">User Account:</span>
-                      <span className="font-medium text-gray-900">{selectedTxn.userName ? String(selectedTxn.userName) : 'Platform User'}</span>
-                    </div>
-
-                    <div className="flex justify-between py-1 border-b border-gray-50">
-                      <span className="text-gray-500">Role:</span>
-                      <span>{getRoleBadge(selectedTxn.userRole)}</span>
-                    </div>
-
-                    <div className="flex justify-between py-1 border-b border-gray-50">
-                      <span className="text-gray-500">Email:</span>
-                      <span className="text-gray-900">{selectedTxn.userEmail ? String(selectedTxn.userEmail) : 'N/A'}</span>
-                    </div>
-
-                    <div className="flex justify-between py-1 border-b border-gray-50">
-                      <span className="text-gray-500">Type:</span>
-                      <span className="font-medium text-gray-900 capitalize">
-                        {getTxType(selectedTxn)}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between py-1 border-b border-gray-50">
-                      <span className="text-gray-500">Service Fee:</span>
-                      <span className="font-medium text-gray-900">{formatCurrency(selectedTxn.charges)}</span>
-                    </div>
-
-                    <div className="flex justify-between py-1 border-b border-gray-50">
-                      <span className="text-gray-500">Date & Time:</span>
-                      <span className="text-gray-900">{selectedTxn.displayDate || formatDate(selectedTxn.createdAt)}</span>
-                    </div>
-
-                    <div className="py-1">
-                      <span className="text-gray-500 block mb-1">Description / Note:</span>
-                      <p className="p-2.5 bg-gray-50 rounded-lg text-xs text-gray-700 font-medium">
-                        {selectedTxn.description ? String(selectedTxn.description) : 'No additional note provided.'}
-                      </p>
-                    </div>
-
-                    <div className="pt-4 border-t border-dashed border-gray-100 text-center">
-                      <p className="text-[9px] text-gray-400 font-bold uppercase tracking-widest">Official XPAY Digital Receipt</p>
-                    </div>
-                  </div>
+                  <dl className="text-sm py-3 space-y-2">
+                    {([
+                      ['Reference', selectedTxn.reference],
+                      ['User account', selectedTxn.userName],
+                      ['Role', <RoleBadge role={selectedTxn.userRole} />],
+                      ['Email', selectedTxn.userEmail || 'N/A'],
+                      ['Type', getTxType(selectedTxn)],
+                      ['Service fee', formatCurrency(selectedTxn.charges)],
+                      ['Date & time', selectedTxn.displayDate],
+                      ['Description', String(selectedTxn.description || 'No additional note provided.')],
+                    ] as Array<[string, React.ReactNode]>).map(([label, value]) => (
+                      <div key={label} className="flex justify-between gap-4">
+                        <dt className="text-gray-500">{label}</dt>
+                        <dd className="font-medium text-gray-900 text-right break-all">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="text-center text-xs text-gray-400 pt-3 border-t border-dashed border-gray-200">Official XPAY Digital Receipt</p>
                 </div>
 
-                <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
-                  <button
-                    onClick={() => handleCopyReference(selectedTxn.reference)}
-                    className="inline-flex items-center gap-1.5 text-xs text-gray-700 font-semibold hover:text-blue-600 transition"
-                  >
-                    <Copy size={14} />
-                    {copySuccess ? 'Copied Reference!' : 'Copy Ref'}
+                <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex justify-between gap-2">
+                  <button onClick={() => handleCopy(selectedTxn.reference)} className={buttonCls}>
+                    <Copy size={14} /> {copiedRef === selectedTxn.reference ? 'Copied' : 'Copy ref'}
                   </button>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={handlePrintReceipt}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 text-xs font-semibold rounded-lg hover:bg-gray-100 transition"
-                    >
-                      <Printer size={14} />
-                      Print
+                  <div className="flex gap-2">
+                    <button onClick={() => window.print()} className={buttonCls}>
+                      <Printer size={14} /> Print
                     </button>
-
-                    <button
-                      onClick={() => setSelectedTxn(null)}
-                      className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 transition"
-                    >
+                    <button onClick={() => setSelectedTxn(null)} className="px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700">
                       Close
                     </button>
                   </div>

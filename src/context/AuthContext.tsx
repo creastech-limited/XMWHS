@@ -23,6 +23,7 @@ const ROLE_ROUTES: Record<string, string> = {
   security: '/security',
   store: '/store',
   agent: '/agent',
+  admin: '/admin',
   superadmin: '/admin',
 };
 
@@ -105,7 +106,7 @@ const isPublicPath = (pathname: string): boolean => {
   const publicPaths = [
     '/login',
     '/signup',
-     '/change-password',
+    '/change-password',
     '/schoolsignup',
     '/attendance/security/new',
     '/forgot-password',

@@ -18,7 +18,7 @@ interface LoginFormErrors {
   password: string;
 }
 
-const MOBILE_ONLY_ROLES = ['security', 'agent', 'parent', 'student'];
+const MOBILE_ONLY_ROLES = ['security', 'agent', 'parent', 'student', 'individual'];
 
 // The token itself says whether the password must be changed
 const mustChangePassword = (token: string): boolean => {
